@@ -1,0 +1,133 @@
+
+use std::process::Stdio;
+use std::{env, path::PathBuf};
+
+use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
+use futures_util::StreamExt;
+
+use tokio::{
+    io::AsyncWriteExt,
+    net::UnixStream,
+    process::Command,
+    time::{sleep, Duration},
+};
+
+const SHORTCUT_ID: &str = "skript-toggle-recording-v2";
+const EXTENSION_ID: &str = "skript-overlay@local";
+
+async fn ensure_overlay() -> Result<(), Box<dyn std::error::Error>> {
+    println!("[Skript] Starting GNOME overlay...");
+
+    let status = Command::new("gnome-extensions")
+        .args(["enable", EXTENSION_ID])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .status()
+        .await?;
+
+    if !status.success() {
+        return Err(std::io::Error::other(
+            "Could not enable Skript GNOME extension",
+        ).into());
+    }
+
+    let runtime_dir = env::var_os("XDG_RUNTIME_DIR")
+        .ok_or("XDG_RUNTIME_DIR is not set")?;
+
+    let socket_path = PathBuf::from(runtime_dir)
+        .join("skript-overlay.sock");
+
+    for _ in 0..50 {
+        if tokio::fs::metadata(&socket_path).await.is_ok() {
+            println!("[Skript] Overlay ready.");
+            return Ok(());
+        }
+
+        sleep(Duration::from_millis(100)).await;
+    }
+
+    Err(std::io::Error::other(
+        "GNOME overlay socket did not become available",
+    ).into())
+}
+
+async fn notify_overlay(command: &str) {
+    let Some(runtime_dir) = env::var_os("XDG_RUNTIME_DIR") else {
+        eprintln!("[Skript] XDG_RUNTIME_DIR is not set");
+        return;
+    };
+
+    let socket_path = PathBuf::from(runtime_dir)
+        .join("skript-overlay.sock");
+
+    match UnixStream::connect(socket_path).await {
+        Ok(mut stream) => {
+            if let Err(error) = stream.write_all(command.as_bytes()).await {
+                eprintln!("[Skript] Overlay communication failed: {error}");
+            }
+        }
+
+        Err(error) => {
+            eprintln!("[Skript] Cannot reach overlay: {error}");
+        }
+    }
+}
+
+pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Start GNOME extension before registering the shortcut.
+    ensure_overlay().await?;
+
+    println!("[Skript] Initializing global shortcut portal...");
+
+    let portal = GlobalShortcuts::new().await?;
+    let session = portal.create_session().await?;
+
+    let mut activated = portal.receive_activated().await?;
+    let mut deactivated = portal.receive_deactivated().await?;
+
+    let shortcut = NewShortcut::new(
+        SHORTCUT_ID,
+        "Start or stop Skript voice recording",
+    )
+    .preferred_trigger("<Control><Shift>l");
+
+    let request = portal
+        .bind_shortcuts(&session, &[shortcut], None)
+        .await?;
+
+    let response = request.response()?;
+
+    println!("[Skript] Shortcut registered.");
+
+    for shortcut in response.shortcuts() {
+        println!(
+            "[Skript] {} → {}",
+            shortcut.id(),
+            shortcut.trigger_description()
+        );
+    }
+
+    println!("[Skript] Waiting for Ctrl + Shift + L...");
+
+    let mut is_recording = false;
+
+    loop {
+        tokio::select! {
+            Some(event) = activated.next() => {
+                if event.shortcut_id() == SHORTCUT_ID && !is_recording {
+                    is_recording = true;
+                    println!("RECORDING START");
+                    notify_overlay("START").await;
+                }
+            }
+
+            Some(event) = deactivated.next() => {
+                if event.shortcut_id() == SHORTCUT_ID && is_recording {
+                    is_recording = false;
+                    println!("RECORDING STOP");
+                    notify_overlay("STOP").await;
+                }
+            }
+        }
+    }
+}

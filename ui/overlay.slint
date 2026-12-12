@@ -1,0 +1,60 @@
+
+export component Overlay inherits Window {
+    title: "Skript";
+
+    width: 156px;
+    height: 48px;
+
+    background: transparent;
+    no-frame: true;
+    always-on-top: true;
+
+    in-out property <int> wave-phase: 0;
+
+    Timer {
+        interval: 300ms;
+        running: true;
+
+        triggered() => {
+            root.wave-phase = Math.mod(root.wave-phase + 1, 4);
+        }
+    }
+
+    Rectangle {
+        x: 3px;
+        y: 3px;
+        width: 150px;
+        height: 42px;
+
+        background: #080808;
+        border-radius: 22px;
+        border-width: 1px;
+        border-color: #292929;
+
+        // Compact waveform, centered horizontally and vertically.
+        for i in 9: Rectangle {
+            x: 42px + i * 8px;
+            width: 3px;
+
+            height: (
+                5px +
+                Math.mod(i * 7 + root.wave-phase * 3, 4) * 2px
+            );
+
+            y: (42px - self.height) / 2;
+
+            border-radius: 2px;
+            background: #dedede;
+
+            animate height {
+                duration: 350ms;
+                easing: ease-in-out;
+            }
+
+            animate y {
+                duration: 350ms;
+                easing: ease-in-out;
+            }
+        }
+    }
+}
