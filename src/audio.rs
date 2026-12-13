@@ -1,8 +1,11 @@
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, SampleFormat, Stream, StreamConfig};
+
 use std::error::Error;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 pub struct RecordedAudio {
     pub samples: Vec<f32>,
@@ -38,14 +41,36 @@ impl RecordedAudio {
         }
 
         writer.finalize()?;
-
         Ok(())
+    }
+}
+
+fn capture_samples(
+    buffer: &Mutex<Vec<f32>>,
+    level: &AtomicU32,
+    data: impl IntoIterator<Item = f32>,
+) {
+    let converted: Vec<f32> = data.into_iter().collect();
+
+    if converted.is_empty() {
+        return;
+    }
+
+    let sum_squares: f32 = converted.iter().map(|sample| sample * sample).sum();
+
+    let rms = (sum_squares / converted.len() as f32).sqrt();
+
+    level.store(rms.to_bits(), Ordering::Relaxed);
+
+    if let Ok(mut samples) = buffer.lock() {
+        samples.extend(converted);
     }
 }
 
 pub struct AudioRecorder {
     stream: Option<Stream>,
-    samples: std::sync::Arc<std::sync::Mutex<Vec<f32>>>,
+    samples: Arc<Mutex<Vec<f32>>>,
+    level: Arc<AtomicU32>,
     sample_rate: u32,
     channels: u16,
 }
@@ -66,8 +91,8 @@ impl AudioRecorder {
         let sample_rate = config.sample_rate.0;
         let channels = config.channels;
 
-        let samples = std::sync::Arc::new(std::sync::Mutex::new(Vec::<f32>::new()));
-        let samples_clone = std::sync::Arc::clone(&samples);
+        let samples = Arc::new(Mutex::new(Vec::<f32>::new()));
+        let level = Arc::new(AtomicU32::new(0.0f32.to_bits()));
 
         let error_callback = |error| {
             eprintln!("[Skript] Audio stream error: {error}");
@@ -75,12 +100,17 @@ impl AudioRecorder {
 
         let stream = match sample_format {
             SampleFormat::F32 => {
+                let samples_clone = Arc::clone(&samples);
+                let level_clone = Arc::clone(&level);
+
                 device.build_input_stream(
                     &config,
                     move |data: &[f32], _| {
-                        if let Ok(mut buffer) = samples_clone.lock() {
-                            buffer.extend_from_slice(data);
-                        }
+                        capture_samples(
+                            &samples_clone,
+                            &level_clone,
+                            data.iter().copied(),
+                        );
                     },
                     error_callback,
                     None,
@@ -88,14 +118,17 @@ impl AudioRecorder {
             }
 
             SampleFormat::I16 => {
+                let samples_clone = Arc::clone(&samples);
+                let level_clone = Arc::clone(&level);
+
                 device.build_input_stream(
                     &config,
                     move |data: &[i16], _| {
-                        if let Ok(mut buffer) = samples_clone.lock() {
-                            buffer.extend(
-                                data.iter().map(|&s| s as f32 / i16::MAX as f32),
-                            );
-                        }
+                        capture_samples(
+                            &samples_clone,
+                            &level_clone,
+                            data.iter().map(|&s| s as f32 / i16::MAX as f32),
+                        );
                     },
                     error_callback,
                     None,
@@ -103,14 +136,19 @@ impl AudioRecorder {
             }
 
             SampleFormat::U16 => {
+                let samples_clone = Arc::clone(&samples);
+                let level_clone = Arc::clone(&level);
+
                 device.build_input_stream(
                     &config,
                     move |data: &[u16], _| {
-                        if let Ok(mut buffer) = samples_clone.lock() {
-                            buffer.extend(data.iter().map(|&s| {
+                        capture_samples(
+                            &samples_clone,
+                            &level_clone,
+                            data.iter().map(|&s| {
                                 (s as f32 / u16::MAX as f32) * 2.0 - 1.0
-                            }));
-                        }
+                            }),
+                        );
                     },
                     error_callback,
                     None,
@@ -118,7 +156,9 @@ impl AudioRecorder {
             }
 
             format => {
-                return Err(format!("Unsupported microphone format: {format:?}").into());
+                return Err(
+                    format!("Unsupported microphone format: {format:?}").into()
+                );
             }
         };
 
@@ -132,13 +172,20 @@ impl AudioRecorder {
         Ok(Self {
             stream: Some(stream),
             samples,
+            level,
             sample_rate,
             channels,
         })
     }
 
+    pub fn level_handle(&self) -> Arc<AtomicU32> {
+        Arc::clone(&self.level)
+    }
+
     pub fn stop(mut self) -> RecordedAudio {
         self.stream.take();
+
+        self.level.store(0.0f32.to_bits(), Ordering::Relaxed);
 
         let captured_samples = self
             .samples

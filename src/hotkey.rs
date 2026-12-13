@@ -2,6 +2,8 @@
 use std::env;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use futures_util::StreamExt;
@@ -10,7 +12,8 @@ use tokio::{
     io::AsyncWriteExt,
     net::UnixStream,
     process::Command,
-    time::{sleep, Duration},
+    task::JoinHandle,
+    time::{interval, sleep, Duration},
 };
 
 use crate::audio::AudioRecorder;
@@ -37,7 +40,8 @@ async fn ensure_overlay(
     let runtime_dir =
         env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
 
-    let socket_path = PathBuf::from(runtime_dir).join("skript-overlay.sock");
+    let socket_path =
+        PathBuf::from(runtime_dir).join("skript-overlay.sock");
 
     for _ in 0..50 {
         if tokio::fs::metadata(&socket_path).await.is_ok() {
@@ -53,11 +57,11 @@ async fn ensure_overlay(
 
 async fn notify_overlay(command: &str) {
     let Some(runtime_dir) = env::var_os("XDG_RUNTIME_DIR") else {
-        eprintln!("[Skript] XDG_RUNTIME_DIR is not set");
         return;
     };
 
-    let socket_path = PathBuf::from(runtime_dir).join("skript-overlay.sock");
+    let socket_path =
+        PathBuf::from(runtime_dir).join("skript-overlay.sock");
 
     match UnixStream::connect(socket_path).await {
         Ok(mut stream) => {
@@ -71,12 +75,28 @@ async fn notify_overlay(command: &str) {
     }
 }
 
+fn start_waveform_sender(
+    level: Arc<AtomicU32>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = interval(Duration::from_millis(33));
+
+        loop {
+            ticker.tick().await;
+
+            let rms = f32::from_bits(
+                level.load(Ordering::Relaxed)
+            );
+
+            notify_overlay(&format!("LEVEL:{rms:.4}")).await;
+        }
+    })
+}
+
 pub async fn run(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // Start the local Python ASR worker automatically.
     let asr_worker = crate::asr::AsrWorker::start().await?;
 
-    // Start the GNOME overlay.
     ensure_overlay().await?;
 
     println!("[Skript] Initializing global shortcut portal...");
@@ -113,6 +133,7 @@ pub async fn run(
 
     let mut is_recording = false;
     let mut recorder: Option<AudioRecorder> = None;
+    let mut waveform_task: Option<JoinHandle<()>> = None;
 
     loop {
         tokio::select! {
@@ -120,14 +141,24 @@ pub async fn run(
                 if event.shortcut_id() == SHORTCUT_ID && !is_recording {
                     match AudioRecorder::start() {
                         Ok(audio_recorder) => {
+                            let level = audio_recorder.level_handle();
+
                             recorder = Some(audio_recorder);
                             is_recording = true;
 
                             println!("[Skript] RECORDING START");
+
                             notify_overlay("START").await;
+
+                            waveform_task = Some(
+                                start_waveform_sender(level)
+                            );
                         }
+
                         Err(error) => {
-                            eprintln!("[Skript] Could not start recording: {error}");
+                            eprintln!(
+                                "[Skript] Could not start recording: {error}"
+                            );
                         }
                     }
                 }
@@ -137,19 +168,24 @@ pub async fn run(
                 if event.shortcut_id() == SHORTCUT_ID && is_recording {
                     is_recording = false;
 
+                    if let Some(task) = waveform_task.take() {
+                        task.abort();
+                    }
+
                     if let Some(audio_recorder) = recorder.take() {
                         let audio = audio_recorder.stop();
 
                         println!("[Skript] RECORDING STOP");
+
                         println!(
                             "[Skript] Captured {:.2} seconds ({} samples).",
                             audio.duration_seconds(),
                             audio.samples.len()
                         );
 
-                        notify_overlay("STOP").await;
+                        notify_overlay("PROCESSING").await;
 
-                        match preprocess(&audio) {
+                        let success = match preprocess(&audio) {
                             Ok(processed) => {
                                 println!(
                                     "[Skript] Audio ready: {:.2}s, {} Hz, {} samples.",
@@ -158,40 +194,64 @@ pub async fn run(
                                     processed.samples.len()
                                 );
 
-                                println!("[Skript] Sending audio to ASR worker...");
+                                println!(
+                                    "[Skript] Sending audio to ASR worker..."
+                                );
 
-                                match asr_worker.transcribe(&processed, "hinglish").await {
+                                match asr_worker
+                                    .transcribe(&processed, "hinglish")
+                                    .await
+                                {
                                     Ok(text) => {
-                                        println!("[Skript] TRANSCRIPTION: {text}");
+                                        println!(
+                                            "[Skript] TRANSCRIPTION: {text}"
+                                        );
+                                        true
                                     }
+
                                     Err(error) => {
-                                        eprintln!("[Skript] Transcription failed: {error}");
+                                        eprintln!(
+                                            "[Skript] Transcription failed: {error}"
+                                        );
+                                        false
                                     }
                                 }
                             }
+
                             Err(error) => {
-                                eprintln!("[Skript] Audio preprocessing failed: {error}");
+                                eprintln!(
+                                    "[Skript] Audio preprocessing failed: {error}"
+                                );
+                                false
                             }
+                        };
+
+                        if success {
+                            notify_overlay("SUCCESS").await;
+                        } else {
+                            notify_overlay("ERROR").await;
                         }
                     }
                 }
             }
 
-            // Graceful shutdown on Ctrl+C.
             _ = tokio::signal::ctrl_c() => {
                 println!("\n[Skript] Shutting down...");
 
-                if let Some(audio_recorder) = recorder.take() {
-                    let _ = audio_recorder.stop();
-                    notify_overlay("STOP").await;
+                if let Some(task) = waveform_task.take() {
+                    task.abort();
                 }
 
+                if let Some(audio_recorder) = recorder.take() {
+                    let _ = audio_recorder.stop();
+                }
+
+                notify_overlay("STOP").await;
                 break;
             }
         }
     }
 
-    // Stop the Python worker.
     asr_worker.shutdown().await;
 
     println!("[Skript] Shutdown complete.");
