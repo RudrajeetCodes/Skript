@@ -18,6 +18,8 @@ slint = "1.19"
 ashpd = "0.12.3"
 tokio = { version = "1", features = ["full"] }
 futures-util = "0.3"
+cpal = "0.15"
+hound = "3.5.1"
 
 [build-dependencies]
 slint-build = "1.19"

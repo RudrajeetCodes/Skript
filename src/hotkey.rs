@@ -1,6 +1,7 @@
 
+use std::env;
+use std::path::PathBuf;
 use std::process::Stdio;
-use std::{env, path::PathBuf};
 
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use futures_util::StreamExt;
@@ -12,6 +13,8 @@ use tokio::{
     time::{sleep, Duration},
 };
 
+use crate::audio::AudioRecorder;
+
 const SHORTCUT_ID: &str = "skript-toggle-recording-v2";
 const EXTENSION_ID: &str = "skript-overlay@local";
 
@@ -21,21 +24,18 @@ async fn ensure_overlay() -> Result<(), Box<dyn std::error::Error>> {
     let status = Command::new("gnome-extensions")
         .args(["enable", EXTENSION_ID])
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .status()
         .await?;
 
     if !status.success() {
-        return Err(std::io::Error::other(
-            "Could not enable Skript GNOME extension",
-        ).into());
+        return Err("Could not enable Skript GNOME extension".into());
     }
 
-    let runtime_dir = env::var_os("XDG_RUNTIME_DIR")
-        .ok_or("XDG_RUNTIME_DIR is not set")?;
+    let runtime_dir =
+        env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
 
-    let socket_path = PathBuf::from(runtime_dir)
-        .join("skript-overlay.sock");
+    let socket_path = PathBuf::from(runtime_dir).join("skript-overlay.sock");
 
     for _ in 0..50 {
         if tokio::fs::metadata(&socket_path).await.is_ok() {
@@ -46,9 +46,7 @@ async fn ensure_overlay() -> Result<(), Box<dyn std::error::Error>> {
         sleep(Duration::from_millis(100)).await;
     }
 
-    Err(std::io::Error::other(
-        "GNOME overlay socket did not become available",
-    ).into())
+    Err("GNOME overlay socket did not become available".into())
 }
 
 async fn notify_overlay(command: &str) {
@@ -57,8 +55,7 @@ async fn notify_overlay(command: &str) {
         return;
     };
 
-    let socket_path = PathBuf::from(runtime_dir)
-        .join("skript-overlay.sock");
+    let socket_path = PathBuf::from(runtime_dir).join("skript-overlay.sock");
 
     match UnixStream::connect(socket_path).await {
         Ok(mut stream) => {
@@ -66,7 +63,6 @@ async fn notify_overlay(command: &str) {
                 eprintln!("[Skript] Overlay communication failed: {error}");
             }
         }
-
         Err(error) => {
             eprintln!("[Skript] Cannot reach overlay: {error}");
         }
@@ -74,7 +70,6 @@ async fn notify_overlay(command: &str) {
 }
 
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    // Start GNOME extension before registering the shortcut.
     ensure_overlay().await?;
 
     println!("[Skript] Initializing global shortcut portal...");
@@ -110,21 +105,63 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     println!("[Skript] Waiting for Ctrl + Shift + L...");
 
     let mut is_recording = false;
+    let mut recorder: Option<AudioRecorder> = None;
 
     loop {
         tokio::select! {
             Some(event) = activated.next() => {
                 if event.shortcut_id() == SHORTCUT_ID && !is_recording {
-                    is_recording = true;
-                    println!("RECORDING START");
-                    notify_overlay("START").await;
+                    match AudioRecorder::start() {
+                        Ok(audio_recorder) => {
+                            recorder = Some(audio_recorder);
+                            is_recording = true;
+
+                            println!("[Skript] RECORDING START");
+                            notify_overlay("START").await;
+                        }
+                        Err(error) => {
+                            eprintln!("[Skript] Could not start recording: {error}");
+                        }
+                    }
                 }
             }
 
             Some(event) = deactivated.next() => {
                 if event.shortcut_id() == SHORTCUT_ID && is_recording {
                     is_recording = false;
-                    println!("RECORDING STOP");
+
+                    if let Some(audio_recorder) = recorder.take() {
+                        let audio = audio_recorder.stop();
+
+                        println!("[Skript] RECORDING STOP");
+                        println!(
+                            "[Skript] Captured {:.2} seconds ({} samples).",
+                            audio.duration_seconds(),
+                            audio.samples.len()
+                        );
+
+                        if let Some(runtime_dir) = env::var_os("XDG_RUNTIME_DIR") {
+                            let wav_path = PathBuf::from(runtime_dir)
+                                .join("skript-recording.wav");
+
+                            match audio.save_wav(&wav_path) {
+                                Ok(()) => {
+                                    println!(
+                                        "[Skript] WAV saved: {}",
+                                        wav_path.display()
+                                    );
+                                }
+                                Err(error) => {
+                                    eprintln!(
+                                        "[Skript] Could not save WAV: {error}"
+                                    );
+                                }
+                            }
+                        } else {
+                            eprintln!("[Skript] XDG_RUNTIME_DIR is not set; WAV not saved.");
+                        }
+                    }
+
                     notify_overlay("STOP").await;
                 }
             }
