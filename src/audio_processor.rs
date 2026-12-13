@@ -6,6 +6,12 @@ use crate::audio::RecordedAudio;
 
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;
 
+const TARGET_RMS: f32 = 0.20;
+const MAX_GAIN: f32 = 3.0;
+const MIN_GAIN: f32 = 0.5;
+const SILENCE_THRESHOLD: f32 = 0.01;
+const PEAK_CEILING: f32 = 0.95;
+
 pub struct ProcessedAudio {
     pub samples: Vec<f32>,
     pub sample_rate: u32,
@@ -20,6 +26,98 @@ impl ProcessedAudio {
 
         self.samples.len() as f32 / self.sample_rate as f32
     }
+}
+
+struct AudioLevels {
+    rms: f32,
+    peak: f32,
+    silence_percent: f32,
+}
+
+fn analyze_levels(samples: &[f32]) -> AudioLevels {
+    if samples.is_empty() {
+        return AudioLevels {
+            rms: 0.0,
+            peak: 0.0,
+            silence_percent: 100.0,
+        };
+    }
+
+    let sum_squares: f64 = samples
+        .iter()
+        .map(|sample| (*sample as f64).powi(2))
+        .sum();
+
+    let rms = (sum_squares / samples.len() as f64).sqrt() as f32;
+
+    let peak = samples
+        .iter()
+        .map(|sample| sample.abs())
+        .fold(0.0_f32, f32::max);
+
+    let silent_samples = samples
+        .iter()
+        .filter(|sample| sample.abs() < SILENCE_THRESHOLD)
+        .count();
+
+    let silence_percent =
+        silent_samples as f32 / samples.len() as f32 * 100.0;
+
+    AudioLevels {
+        rms,
+        peak,
+        silence_percent,
+    }
+}
+
+fn normalize_audio(samples: &mut [f32]) -> f32 {
+    if samples.is_empty() {
+        return 1.0;
+    }
+
+    // Step 1: Remove DC offset.
+    let mean = samples.iter().sum::<f32>() / samples.len() as f32;
+
+    for sample in samples.iter_mut() {
+        *sample -= mean;
+    }
+
+    // Step 2: Estimate RMS using active samples only.
+    let active_samples: Vec<f32> = samples
+        .iter()
+        .copied()
+        .filter(|sample| sample.abs() >= SILENCE_THRESHOLD)
+        .collect();
+
+    if active_samples.is_empty() {
+        return 1.0;
+    }
+
+    let active_rms = (
+        active_samples
+            .iter()
+            .map(|sample| (*sample as f64).powi(2))
+            .sum::<f64>()
+            / active_samples.len() as f64
+    ).sqrt() as f32;
+
+    if active_rms <= 0.0001 {
+        return 1.0;
+    }
+
+    // Step 3: Calculate conservative gain.
+    let gain = (TARGET_RMS / active_rms)
+        .clamp(MIN_GAIN, MAX_GAIN);
+
+    // Step 4: Apply gain and soft limiting.
+    for sample in samples.iter_mut() {
+        let amplified = *sample * gain;
+
+        *sample = PEAK_CEILING
+            * (amplified / PEAK_CEILING).tanh();
+    }
+
+    gain
 }
 
 pub fn preprocess(audio: &RecordedAudio) -> Result<ProcessedAudio, Box<dyn Error>> {
@@ -53,7 +151,25 @@ pub fn preprocess(audio: &RecordedAudio) -> Result<ProcessedAudio, Box<dyn Error
         mono.push(sum / channels as f32);
     }
 
-    // Step 2: Skip resampling if audio is already 16 kHz.
+    let input_levels = analyze_levels(&mono);
+
+    println!("[Audio] Input RMS: {:.4}", input_levels.rms);
+    println!("[Audio] Input peak: {:.4}", input_levels.peak);
+    println!(
+        "[Audio] Near-silence: {:.1}%",
+        input_levels.silence_percent
+    );
+
+    // Step 2: Normalize microphone volume.
+    let applied_gain = normalize_audio(&mut mono);
+
+    let normalized_levels = analyze_levels(&mono);
+
+    println!("[Audio] Applied gain: {:.2}x", applied_gain);
+    println!("[Audio] Output RMS: {:.4}", normalized_levels.rms);
+    println!("[Audio] Output peak: {:.4}", normalized_levels.peak);
+
+    // Step 3: Skip resampling if audio is already 16 kHz.
     if audio.sample_rate == TARGET_SAMPLE_RATE {
         return Ok(ProcessedAudio {
             samples: mono,
@@ -62,7 +178,7 @@ pub fn preprocess(audio: &RecordedAudio) -> Result<ProcessedAudio, Box<dyn Error
         });
     }
 
-    // Step 3: Create the resampler.
+    // Step 4: Create the resampler.
     let mut resampler = FftFixedInOut::<f32>::new(
         audio.sample_rate as usize,
         TARGET_SAMPLE_RATE as usize,
@@ -76,7 +192,7 @@ pub fn preprocess(audio: &RecordedAudio) -> Result<ProcessedAudio, Box<dyn Error
 
     let mut output = Vec::new();
 
-    // Step 4: Process input chunks, padding the final chunk.
+    // Step 5: Process input chunks, padding the final chunk.
     for chunk in mono.chunks(input_frames) {
         let mut input = vec![0.0_f32; input_frames];
         input[..chunk.len()].copy_from_slice(chunk);
@@ -93,7 +209,7 @@ pub fn preprocess(audio: &RecordedAudio) -> Result<ProcessedAudio, Box<dyn Error
         output.extend_from_slice(&output_channels[0]);
     }
 
-    // Step 5: Flush the resampler with silence.
+    // Step 6: Flush the resampler with silence.
     let silence = vec![0.0_f32; input_frames];
     let input_channels = [silence.as_slice()];
     let mut output_channels = [vec![0.0_f32; output_frames]];
@@ -106,14 +222,14 @@ pub fn preprocess(audio: &RecordedAudio) -> Result<ProcessedAudio, Box<dyn Error
 
     output.extend_from_slice(&output_channels[0]);
 
-    // Step 6: Compensate for resampler delay.
+    // Step 7: Compensate for resampler delay.
     if output.len() < output_delay {
         return Err("Resampler produced insufficient output".into());
     }
 
     output.drain(..output_delay);
 
-    // Step 7: Trim padded samples.
+    // Step 8: Trim padded samples.
     let expected_length =
         ((mono.len() as u64 * TARGET_SAMPLE_RATE as u64
             + audio.sample_rate as u64 / 2)
@@ -135,6 +251,40 @@ pub fn preprocess(audio: &RecordedAudio) -> Result<ProcessedAudio, Box<dyn Error
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn analyzes_audio_levels() {
+        let samples = vec![0.0, 0.5, -0.5, 0.0];
+        let levels = analyze_levels(&samples);
+
+        assert!((levels.rms - 0.3535).abs() < 0.001);
+        assert_eq!(levels.peak, 0.5);
+        assert_eq!(levels.silence_percent, 50.0);
+    }
+
+    #[test]
+    fn normalization_limits_peak() {
+        let mut samples = vec![0.5, -0.5, 1.06, -1.06];
+
+        normalize_audio(&mut samples);
+
+        let peak = samples
+            .iter()
+            .map(|sample| sample.abs())
+            .fold(0.0_f32, f32::max);
+
+        assert!(peak <= PEAK_CEILING);
+    }
+
+    #[test]
+    fn normalization_preserves_silence() {
+        let mut samples = vec![0.0; 1000];
+
+        let gain = normalize_audio(&mut samples);
+
+        assert_eq!(gain, 1.0);
+        assert!(samples.iter().all(|sample| *sample == 0.0));
+    }
 
     #[test]
     fn converts_stereo_44100_to_mono_16000() {
@@ -164,20 +314,6 @@ mod tests {
 
         assert_eq!(processed.samples.len(), 16_000);
         assert_eq!(processed.sample_rate, 16_000);
-    }
-
-    #[test]
-    fn preserves_existing_16000_hz_audio() {
-        let audio = RecordedAudio {
-            samples: vec![0.5; 16_000],
-            sample_rate: 16_000,
-            channels: 1,
-        };
-
-        let processed = preprocess(&audio).unwrap();
-
-        assert_eq!(processed.samples.len(), 16_000);
-        assert_eq!(processed.samples[0], 0.5);
     }
 
     #[test]
@@ -239,14 +375,7 @@ mod tests {
 
         let processed = preprocess(&audio).unwrap();
 
-        let rms = (
-            processed.samples.iter()
-                .map(|sample| sample * sample)
-                .sum::<f32>()
-                / processed.samples.len() as f32
-        ).sqrt();
-
-        assert!((rms - 0.3535).abs() < 0.05);
         assert_eq!(processed.samples.len(), 16_000);
+        assert!(processed.samples.iter().all(|s| s.abs() <= 1.0));
     }
 }

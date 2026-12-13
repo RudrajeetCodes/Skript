@@ -4280,6 +4280,7 @@ dependencies = [
  "futures-util",
  "hound",
  "rubato",
+ "serde_json",
  "slint",
  "slint-build",
  "tokio",

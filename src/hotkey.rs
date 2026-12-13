@@ -19,7 +19,8 @@ use crate::audio_processor::preprocess;
 const SHORTCUT_ID: &str = "skript-toggle-recording-v2";
 const EXTENSION_ID: &str = "skript-overlay@local";
 
-async fn ensure_overlay() -> Result<(), Box<dyn std::error::Error>> {
+async fn ensure_overlay(
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("[Skript] Starting GNOME overlay...");
 
     let status = Command::new("gnome-extensions")
@@ -70,7 +71,12 @@ async fn notify_overlay(command: &str) {
     }
 }
 
-pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
+pub async fn run(
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Start the local Python ASR worker automatically.
+    let asr_worker = crate::asr::AsrWorker::start().await?;
+
+    // Start the GNOME overlay.
     ensure_overlay().await?;
 
     println!("[Skript] Initializing global shortcut portal...");
@@ -141,29 +147,54 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                             audio.samples.len()
                         );
 
+                        notify_overlay("STOP").await;
+
                         match preprocess(&audio) {
                             Ok(processed) => {
                                 println!(
-                                    "[Skript] Audio preprocessing successful: {:.2} seconds, {} Hz, {} channel(s), {} samples.",
+                                    "[Skript] Audio ready: {:.2}s, {} Hz, {} samples.",
                                     processed.duration_seconds(),
                                     processed.sample_rate,
-                                    processed.channels,
                                     processed.samples.len()
                                 );
 
-                                // Audio remains in memory for the ASR worker.
+                                println!("[Skript] Sending audio to ASR worker...");
+
+                                match asr_worker.transcribe(&processed, "hinglish").await {
+                                    Ok(text) => {
+                                        println!("[Skript] TRANSCRIPTION: {text}");
+                                    }
+                                    Err(error) => {
+                                        eprintln!("[Skript] Transcription failed: {error}");
+                                    }
+                                }
                             }
                             Err(error) => {
-                                eprintln!(
-                                    "[Skript] Audio preprocessing failed: {error}"
-                                );
+                                eprintln!("[Skript] Audio preprocessing failed: {error}");
                             }
                         }
                     }
+                }
+            }
 
+            // Graceful shutdown on Ctrl+C.
+            _ = tokio::signal::ctrl_c() => {
+                println!("\n[Skript] Shutting down...");
+
+                if let Some(audio_recorder) = recorder.take() {
+                    let _ = audio_recorder.stop();
                     notify_overlay("STOP").await;
                 }
+
+                break;
             }
         }
     }
+
+    // Stop the Python worker.
+    asr_worker.shutdown().await;
+
+    println!("[Skript] Shutdown complete.");
+
+    Ok(())
 }
