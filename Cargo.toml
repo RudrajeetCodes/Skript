@@ -20,6 +20,7 @@ tokio = { version = "1", features = ["full"] }
 futures-util = "0.3"
 cpal = "0.15"
 hound = "3.5.1"
+rubato = "0.16"
 
 [build-dependencies]
 slint-build = "1.19"

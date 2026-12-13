@@ -4,3 +4,4 @@ pub mod config;
 pub mod hotkey;
 pub mod injector;
 pub mod speech;
+pub mod audio_processor;

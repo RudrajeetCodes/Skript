@@ -14,6 +14,7 @@ use tokio::{
 };
 
 use crate::audio::AudioRecorder;
+use crate::audio_processor::preprocess;
 
 const SHORTCUT_ID: &str = "skript-toggle-recording-v2";
 const EXTENSION_ID: &str = "skript-overlay@local";
@@ -140,25 +141,23 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                             audio.samples.len()
                         );
 
-                        if let Some(runtime_dir) = env::var_os("XDG_RUNTIME_DIR") {
-                            let wav_path = PathBuf::from(runtime_dir)
-                                .join("skript-recording.wav");
+                        match preprocess(&audio) {
+                            Ok(processed) => {
+                                println!(
+                                    "[Skript] Audio preprocessing successful: {:.2} seconds, {} Hz, {} channel(s), {} samples.",
+                                    processed.duration_seconds(),
+                                    processed.sample_rate,
+                                    processed.channels,
+                                    processed.samples.len()
+                                );
 
-                            match audio.save_wav(&wav_path) {
-                                Ok(()) => {
-                                    println!(
-                                        "[Skript] WAV saved: {}",
-                                        wav_path.display()
-                                    );
-                                }
-                                Err(error) => {
-                                    eprintln!(
-                                        "[Skript] Could not save WAV: {error}"
-                                    );
-                                }
+                                // Audio remains in memory for the ASR worker.
                             }
-                        } else {
-                            eprintln!("[Skript] XDG_RUNTIME_DIR is not set; WAV not saved.");
+                            Err(error) => {
+                                eprintln!(
+                                    "[Skript] Audio preprocessing failed: {error}"
+                                );
+                            }
                         }
                     }
 
