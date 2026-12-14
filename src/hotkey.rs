@@ -22,6 +22,62 @@ use crate::audio_processor::preprocess;
 const SHORTCUT_ID: &str = "skript-toggle-recording-v2";
 const EXTENSION_ID: &str = "skript-overlay@local";
 
+/// Owns one persistent connection to the GNOME Shell extension.
+/// All writes are serialized so commands cannot interleave.
+/// Sends individual commands to the GNOME Shell extension.
+struct OverlayClient {
+    socket_path: PathBuf,
+}
+
+impl OverlayClient {
+    async fn connect(
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let runtime_dir =
+            env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
+
+        let socket_path =
+            PathBuf::from(runtime_dir).join("skript-overlay.sock");
+
+        for _ in 0..50 {
+            match UnixStream::connect(&socket_path).await {
+                Ok(stream) => {
+                    drop(stream);
+
+                    println!("[Skript] Overlay socket ready.");
+
+                    return Ok(Self { socket_path });
+                }
+                Err(_) => {
+                    sleep(Duration::from_millis(100)).await;
+                }
+            }
+        }
+
+        Err("Could not connect to GNOME overlay socket".into())
+    }
+
+    async fn send(&self, command: &str) {
+        let mut stream = match UnixStream::connect(&self.socket_path).await {
+            Ok(stream) => stream,
+            Err(error) => {
+                eprintln!("[Skript] Overlay connection failed: {error}");
+                return;
+            }
+        };
+
+        let message = format!("{command}\n");
+
+        if let Err(error) = stream.write_all(message.as_bytes()).await {
+            eprintln!("[Skript] Overlay write failed: {error}");
+            return;
+        }
+
+        if let Err(error) = stream.shutdown().await {
+            eprintln!("[Skript] Overlay shutdown failed: {error}");
+        }
+    }
+}
+
 async fn ensure_overlay(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("[Skript] Starting GNOME overlay...");
@@ -55,31 +111,12 @@ async fn ensure_overlay(
     Err("GNOME overlay socket did not become available".into())
 }
 
-async fn notify_overlay(command: &str) {
-    let Some(runtime_dir) = env::var_os("XDG_RUNTIME_DIR") else {
-        return;
-    };
-
-    let socket_path =
-        PathBuf::from(runtime_dir).join("skript-overlay.sock");
-
-    match UnixStream::connect(socket_path).await {
-        Ok(mut stream) => {
-            if let Err(error) = stream.write_all(command.as_bytes()).await {
-                eprintln!("[Skript] Overlay communication failed: {error}");
-            }
-        }
-        Err(error) => {
-            eprintln!("[Skript] Cannot reach overlay: {error}");
-        }
-    }
-}
-
 fn start_waveform_sender(
     level: Arc<AtomicU32>,
+    overlay: Arc<OverlayClient>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut ticker = interval(Duration::from_millis(33));
+        let mut ticker = interval(Duration::from_millis(50));
 
         loop {
             ticker.tick().await;
@@ -88,7 +125,20 @@ fn start_waveform_sender(
                 level.load(Ordering::Relaxed)
             );
 
-            notify_overlay(&format!("LEVEL:{rms:.4}")).await;
+            overlay.send(&format!("LEVEL:{rms:.4}")).await;
+        }
+    })
+}
+
+fn start_overlay_heartbeat(
+    overlay: Arc<OverlayClient>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = interval(Duration::from_secs(1));
+
+        loop {
+            ticker.tick().await;
+            overlay.send("HEARTBEAT").await;
         }
     })
 }
@@ -98,6 +148,8 @@ pub async fn run(
     let asr_worker = crate::asr::AsrWorker::start().await?;
 
     ensure_overlay().await?;
+
+    let overlay = Arc::new(OverlayClient::connect().await?);
 
     println!("[Skript] Initializing global shortcut portal...");
 
@@ -131,6 +183,9 @@ pub async fn run(
 
     println!("[Skript] Waiting for Ctrl + Shift + L...");
 
+    let heartbeat_task =
+        start_overlay_heartbeat(Arc::clone(&overlay));
+
     let mut is_recording = false;
     let mut recorder: Option<AudioRecorder> = None;
     let mut waveform_task: Option<JoinHandle<()>> = None;
@@ -148,10 +203,13 @@ pub async fn run(
 
                             println!("[Skript] RECORDING START");
 
-                            notify_overlay("START").await;
+                            overlay.send("START").await;
 
                             waveform_task = Some(
-                                start_waveform_sender(level)
+                                start_waveform_sender(
+                                    level,
+                                    Arc::clone(&overlay),
+                                )
                             );
                         }
 
@@ -183,7 +241,7 @@ pub async fn run(
                             audio.samples.len()
                         );
 
-                        notify_overlay("PROCESSING").await;
+                        overlay.send("PROCESSING").await;
 
                         let success = match preprocess(&audio) {
                             Ok(processed) => {
@@ -203,13 +261,17 @@ pub async fn run(
                                     .await
                                 {
                                     Ok(text) => {
-                                        println!("[Skript] TRANSCRIPTION: {text}");
+                                        println!(
+                                            "[Skript] TRANSCRIPTION: {text}"
+                                        );
 
                                         match crate::injector::inject_text(&text).await {
                                             Ok(()) => true,
 
                                             Err(error) => {
-                                                eprintln!("[Skript] Text injection failed: {error}");
+                                                eprintln!(
+                                                    "[Skript] Text injection failed: {error}"
+                                                );
                                                 false
                                             }
                                         }
@@ -233,9 +295,9 @@ pub async fn run(
                         };
 
                         if success {
-                            notify_overlay("SUCCESS").await;
+                            overlay.send("SUCCESS").await;
                         } else {
-                            notify_overlay("ERROR").await;
+                            overlay.send("ERROR").await;
                         }
                     }
                 }
@@ -252,11 +314,14 @@ pub async fn run(
                     let _ = audio_recorder.stop();
                 }
 
-                notify_overlay("STOP").await;
                 break;
             }
         }
     }
+
+    heartbeat_task.abort();
+
+    overlay.send("STOP").await;
 
     asr_worker.shutdown().await;
 
@@ -264,4 +329,3 @@ pub async fn run(
 
     Ok(())
 }
-
