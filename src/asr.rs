@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::{
     env,
     error::Error,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
@@ -21,18 +21,61 @@ use crate::audio_processor::ProcessedAudio;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
+type WorkerResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
+
 pub struct AsrWorker {
     child: Mutex<Child>,
     socket_path: PathBuf,
     worker_script: PathBuf,
-    project_dir: PathBuf,
+    data_dir: PathBuf,
     python_path: PathBuf,
 }
 
-fn resolve_python(
-    project_dir: &PathBuf,
-) -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
-    // 1. Explicit user override.
+fn contains_worker(directory: &Path) -> bool {
+    directory.join("worker/main.py").is_file()
+}
+
+fn resolve_data_dir() -> WorkerResult<PathBuf> {
+    // 1. Explicit installation directory override.
+    if let Some(path) = env::var_os("SKRIPT_DATA_DIR") {
+        let path = PathBuf::from(path);
+
+        if contains_worker(&path) {
+            return Ok(path);
+        }
+
+        return Err("SKRIPT_DATA_DIR does not contain worker/main.py".into());
+    }
+
+    // 2. Resolve relative to the running executable.
+    let executable = env::current_exe()?;
+    let executable_dir = executable
+        .parent()
+        .ok_or("Cannot determine executable directory")?;
+
+    if contains_worker(executable_dir) {
+        return Ok(executable_dir.to_path_buf());
+    }
+
+    // Standard installation: bin/skript and worker/main.py.
+    if let Some(parent) = executable_dir.parent() {
+        if contains_worker(parent) {
+            return Ok(parent.to_path_buf());
+        }
+    }
+
+    // 3. Development fallback.
+    for ancestor in executable.ancestors() {
+        if contains_worker(ancestor) {
+            return Ok(ancestor.to_path_buf());
+        }
+    }
+
+    Err("Could not locate Skript application resources".into())
+}
+
+fn resolve_python(data_dir: &Path) -> WorkerResult<PathBuf> {
+    // 1. Explicit Python override.
     if let Some(path) = env::var_os("SKRIPT_PYTHON") {
         let path = PathBuf::from(path);
 
@@ -40,56 +83,60 @@ fn resolve_python(
             return Ok(path);
         }
 
-        return Err(
-            "SKRIPT_PYTHON points to an invalid Python executable".into()
-        );
+        return Err("SKRIPT_PYTHON points to an invalid Python executable".into());
     }
 
-    // 2. Project-local virtual environment.
-    let project_python = project_dir.join(".venv/bin/python");
+    // 2. Installed isolated environment.
+    let installed_python = data_dir.join("venv/bin/python");
 
-    if project_python.is_file() {
-        return Ok(project_python);
+    if installed_python.is_file() {
+        return Ok(installed_python);
     }
 
-    // 3. Existing Skript data directory.
-    let data_dir = env::var_os("XDG_DATA_HOME")
+    // 3. Project-local development environment.
+    let development_python = data_dir.join(".venv/bin/python");
+
+    if development_python.is_file() {
+        return Ok(development_python);
+    }
+
+    // 4. Existing Hinglish development environment.
+    let data_home = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| {
             env::var_os("HOME")
                 .map(|home| PathBuf::from(home).join(".local/share"))
         });
 
-    if let Some(data_dir) = data_dir {
-        let python = data_dir
+    if let Some(data_home) = data_home {
+        let legacy_python = data_home
             .join("skript/hinglish-test/.venv/bin/python");
 
-        if python.is_file() {
-            return Ok(python);
+        if legacy_python.is_file() {
+            return Ok(legacy_python);
         }
     }
 
-    // 4. System Python fallback.
+    // 5. System Python fallback.
     Ok(PathBuf::from("python3"))
 }
 
 impl AsrWorker {
-    pub async fn start() -> Result<Self, Box<dyn Error + Send + Sync>> {
+    pub async fn start() -> WorkerResult<Self> {
         let runtime_dir = env::var_os("XDG_RUNTIME_DIR")
             .ok_or("XDG_RUNTIME_DIR is not set")?;
 
         let socket_path = PathBuf::from(runtime_dir)
             .join("skript-asr.sock");
 
-        let project_dir = env::current_dir()?;
+        let data_dir = resolve_data_dir()?;
+        let worker_script = data_dir.join("worker/main.py");
+        let python_path = resolve_python(&data_dir)?;
 
-        let worker_script = project_dir.join("worker/main.py");
-
-        if !worker_script.is_file() {
-            return Err("ASR worker script not found".into());
-        }
-
-        let python_path = resolve_python(&project_dir)?;
+        println!(
+            "[Skript] Application directory: {}",
+            data_dir.display()
+        );
 
         println!(
             "[Skript] Using Python: {}",
@@ -99,7 +146,7 @@ impl AsrWorker {
         let child = Self::spawn_worker(
             &socket_path,
             &worker_script,
-            &project_dir,
+            &data_dir,
             &python_path,
         )
         .await?;
@@ -108,17 +155,17 @@ impl AsrWorker {
             child: Mutex::new(child),
             socket_path,
             worker_script,
-            project_dir,
+            data_dir,
             python_path,
         })
     }
 
     async fn spawn_worker(
-        socket_path: &PathBuf,
-        worker_script: &PathBuf,
-        project_dir: &PathBuf,
-        python_path: &PathBuf,
-    ) -> Result<Child, Box<dyn Error + Send + Sync>> {
+        socket_path: &Path,
+        worker_script: &Path,
+        data_dir: &Path,
+        python_path: &Path,
+    ) -> WorkerResult<Child> {
         if socket_path.exists() {
             std::fs::remove_file(socket_path)?;
         }
@@ -127,7 +174,7 @@ impl AsrWorker {
 
         let mut child = Command::new(python_path)
             .arg(worker_script)
-            .current_dir(project_dir)
+            .current_dir(data_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
@@ -202,7 +249,7 @@ impl AsrWorker {
     async fn ensure_running(
         &self,
         child: &mut Child,
-    ) -> Result<bool, Box<dyn Error + Send + Sync>> {
+    ) -> WorkerResult<bool> {
         if let Some(status) = child.try_wait()? {
             eprintln!(
                 "[Skript] ASR worker exited ({status}). Restarting..."
@@ -211,7 +258,7 @@ impl AsrWorker {
             *child = Self::spawn_worker(
                 &self.socket_path,
                 &self.worker_script,
-                &self.project_dir,
+                &self.data_dir,
                 &self.python_path,
             )
             .await?;
@@ -226,7 +273,7 @@ impl AsrWorker {
         &self,
         audio: &ProcessedAudio,
         mode: &str,
-    ) -> Result<String, Box<dyn Error + Send + Sync>> {
+    ) -> WorkerResult<String> {
         timeout(REQUEST_TIMEOUT, async {
             let mut stream =
                 UnixStream::connect(&self.socket_path).await?;
@@ -296,7 +343,7 @@ impl AsrWorker {
         &self,
         audio: &ProcessedAudio,
         mode: &str,
-    ) -> Result<String, Box<dyn Error + Send + Sync>> {
+    ) -> WorkerResult<String> {
         if mode != "hinglish" {
             return Err("Unsupported recognition mode".into());
         }
@@ -341,7 +388,7 @@ impl AsrWorker {
                     *child = Self::spawn_worker(
                         &self.socket_path,
                         &self.worker_script,
-                        &self.project_dir,
+                        &self.data_dir,
                         &self.python_path,
                     )
                     .await?;

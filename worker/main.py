@@ -7,22 +7,36 @@ import threading
 from pathlib import Path
 
 # Privacy and offline settings.
-# Set these before importing Hugging Face libraries.
+# Set these before importing ML libraries.
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 os.environ["DO_NOT_TRACK"] = "1"
 
 import numpy as np
 from faster_whisper import WhisperModel
-from huggingface_hub import snapshot_download
 
 
 # Configuration
 SOCKET_PATH = Path(os.environ["XDG_RUNTIME_DIR"]) / "skript-asr.sock"
 
-MODEL_REPO = "abhishekgautamm/whisper-base-hinglish"
+MODEL_DIRECTORY = (
+    Path(__file__).resolve().parent.parent
+    / "models"
+    / "hinglish"
+    / "ct2"
+    / "int8"
+)
+
 SAMPLE_RATE = 16_000
 MAX_AUDIO_SECONDS = 600
+
+REQUIRED_MODEL_FILES = [
+    "config.json",
+    "model.bin",
+    "tokenizer.json",
+    "vocabulary.json",
+    "preprocessor_config.json",
+]
 
 model = None
 
@@ -35,21 +49,21 @@ def load_model():
 
     print("[ASR] Loading Hinglish INT8 model...", flush=True)
 
-    model_path = snapshot_download(
-        repo_id=MODEL_REPO,
-        allow_patterns=["ct2/int8/*"],
-        local_files_only=True,
-    )
-
-    model_directory = Path(model_path) / "ct2" / "int8"
-
-    if not model_directory.is_dir():
+    if not MODEL_DIRECTORY.is_dir():
         raise FileNotFoundError(
-            f"Local INT8 model directory not found: {model_directory}"
+            f"Local Hinglish model directory not found: {MODEL_DIRECTORY}"
         )
 
+    for filename in REQUIRED_MODEL_FILES:
+        model_file = MODEL_DIRECTORY / filename
+
+        if not model_file.is_file():
+            raise FileNotFoundError(
+                f"Required model file missing: {model_file}"
+            )
+
     model = WhisperModel(
-        str(model_directory),
+        str(MODEL_DIRECTORY),
         device="cpu",
         compute_type="int8",
     )
@@ -226,6 +240,10 @@ def main():
         )
 
         print("[ASR] Offline mode enabled.", flush=True)
+        print(
+            f"[ASR] Model directory: {MODEL_DIRECTORY}",
+            flush=True,
+        )
         print("[ASR] No model loaded yet.", flush=True)
 
         shutdown_started = threading.Event()
@@ -263,3 +281,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

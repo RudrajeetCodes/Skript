@@ -1,0 +1,9 @@
+{
+    "uuid": "skript-overlay@local",
+    "name": "Skript Overlay",
+    "description": "Minimal bottom-centered voice recording overlay for Skript",
+    "shell-version": [
+        "50"
+    ],
+    "version": 1
+}
