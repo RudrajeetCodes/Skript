@@ -12,6 +12,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
     process::{Child, Command},
+    sync::Mutex,
     time::{sleep, timeout},
 };
 
@@ -21,8 +22,10 @@ const PYTHON_PATH: &str =
     "/home/nic/.local/share/skript/hinglish-test/.venv/bin/python";
 
 pub struct AsrWorker {
-    child: Child,
+    child: Mutex<Child>,
     socket_path: PathBuf,
+    worker_script: PathBuf,
+    project_dir: PathBuf,
 }
 
 impl AsrWorker {
@@ -31,7 +34,6 @@ impl AsrWorker {
             .ok_or("XDG_RUNTIME_DIR is not set")?;
 
         let socket_path = PathBuf::from(runtime_dir).join("skript-asr.sock");
-
         let project_dir = env::current_dir()?;
         let worker_script = project_dir.join("worker/main.py");
 
@@ -39,14 +41,33 @@ impl AsrWorker {
             return Err("ASR worker script not found".into());
         }
 
-        // Remove stale socket left by an earlier worker.
+        let child = Self::spawn_worker(
+            &socket_path,
+            &worker_script,
+            &project_dir,
+        )
+        .await?;
+
+        Ok(Self {
+            child: Mutex::new(child),
+            socket_path,
+            worker_script,
+            project_dir,
+        })
+    }
+
+    async fn spawn_worker(
+        socket_path: &PathBuf,
+        worker_script: &PathBuf,
+        project_dir: &PathBuf,
+    ) -> Result<Child, Box<dyn Error + Send + Sync>> {
         if socket_path.exists() {
-            std::fs::remove_file(&socket_path)?;
+            std::fs::remove_file(socket_path)?;
         }
 
         println!("[Skript] Starting Python ASR worker...");
 
-        let child = Command::new(PYTHON_PATH)
+        let mut child = Command::new(PYTHON_PATH)
             .arg(worker_script)
             .current_dir(project_dir)
             .stdin(Stdio::null())
@@ -55,43 +76,54 @@ impl AsrWorker {
             .kill_on_drop(true)
             .spawn()?;
 
-        let mut worker = Self {
-            child,
-            socket_path,
-        };
-
-        // Wait until the socket accepts connections.
         for _ in 0..100 {
-            if let Some(status) = worker.child.try_wait()? {
-                return Err(format!("ASR worker exited unexpectedly: {status}").into());
+            if let Some(status) = child.try_wait()? {
+                return Err(
+                    format!("ASR worker exited unexpectedly: {status}").into()
+                );
             }
 
-            if UnixStream::connect(&worker.socket_path).await.is_ok() {
+            if UnixStream::connect(socket_path).await.is_ok() {
                 println!("[Skript] Python ASR worker ready.");
-                return Ok(worker);
+                return Ok(child);
             }
 
             sleep(Duration::from_millis(100)).await;
         }
 
-        let _ = worker.child.kill().await;
+        let _ = child.kill().await;
+        let _ = child.wait().await;
 
         Err("ASR worker startup timed out".into())
     }
 
-    pub async fn transcribe(
+    async fn ensure_running(
+        &self,
+        child: &mut Child,
+    ) -> Result<bool, Box<dyn Error + Send + Sync>> {
+        if let Some(status) = child.try_wait()? {
+            eprintln!(
+                "[Skript] ASR worker exited ({status}). Restarting..."
+            );
+
+            *child = Self::spawn_worker(
+                &self.socket_path,
+                &self.worker_script,
+                &self.project_dir,
+            )
+            .await?;
+
+            return Ok(true);
+        }
+
+        Ok(false)
+    }
+
+    async fn send_transcription(
         &self,
         audio: &ProcessedAudio,
         mode: &str,
     ) -> Result<String, Box<dyn Error + Send + Sync>> {
-        if mode != "hinglish" {
-            return Err("Unsupported recognition mode".into());
-        }
-
-        if audio.sample_rate != 16_000 || audio.channels != 1 {
-            return Err("ASR requires 16 kHz mono audio".into());
-        }
-
         timeout(Duration::from_secs(120), async {
             let mut stream = UnixStream::connect(&self.socket_path).await?;
 
@@ -142,11 +174,55 @@ impl AsrWorker {
         .map_err(|_| "ASR request timed out")?
     }
 
+    pub async fn transcribe(
+        &self,
+        audio: &ProcessedAudio,
+        mode: &str,
+    ) -> Result<String, Box<dyn Error + Send + Sync>> {
+        if mode != "hinglish" {
+            return Err("Unsupported recognition mode".into());
+        }
+
+        if audio.sample_rate != 16_000 || audio.channels != 1 {
+            return Err("ASR requires 16 kHz mono audio".into());
+        }
+
+        let mut child = self.child.lock().await;
+
+        self.ensure_running(&mut child).await?;
+
+        match self.send_transcription(audio, mode).await {
+            Ok(text) => Ok(text),
+            Err(first_error) => {
+                if child.try_wait()?.is_some() {
+                    eprintln!(
+                        "[Skript] ASR worker crashed during transcription. Restarting..."
+                    );
+
+                    *child = Self::spawn_worker(
+                        &self.socket_path,
+                        &self.worker_script,
+                        &self.project_dir,
+                    )
+                    .await?;
+
+                    println!("[Skript] Retrying transcription...");
+
+                    self.send_transcription(audio, mode).await
+                } else {
+                    Err(first_error)
+                }
+            }
+        }
+    }
+
     pub async fn shutdown(mut self) {
         println!("[Skript] Stopping Python ASR worker...");
 
-        let _ = self.child.kill().await;
-        let _ = self.child.wait().await;
+        let child = self.child.get_mut();
+
+        let _ = child.kill().await;
+        let _ = child.wait().await;
 
         println!("[Skript] Python ASR worker stopped.");
     }
