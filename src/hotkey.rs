@@ -203,10 +203,16 @@ pub async fn run(
                                     .await
                                 {
                                     Ok(text) => {
-                                        println!(
-                                            "[Skript] TRANSCRIPTION: {text}"
-                                        );
-                                        true
+                                        println!("[Skript] TRANSCRIPTION: {text}");
+
+                                        match crate::injector::inject_text(&text).await {
+                                            Ok(()) => true,
+
+                                            Err(error) => {
+                                                eprintln!("[Skript] Text injection failed: {error}");
+                                                false
+                                            }
+                                        }
                                     }
 
                                     Err(error) => {
@@ -258,3 +264,4 @@ pub async fn run(
 
     Ok(())
 }
+
