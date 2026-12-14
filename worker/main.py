@@ -1,7 +1,9 @@
 
 import json
 import os
+import signal
 import socketserver
+import threading
 from pathlib import Path
 
 # Privacy and offline settings.
@@ -223,25 +225,40 @@ def main():
             flush=True,
         )
 
-        print(
-            "[ASR] Offline mode enabled.",
-            flush=True,
-        )
+        print("[ASR] Offline mode enabled.", flush=True)
+        print("[ASR] No model loaded yet.", flush=True)
 
-        print(
-            "[ASR] No model loaded yet.",
-            flush=True,
-        )
+        shutdown_started = threading.Event()
+
+        def handle_shutdown(signum, frame):
+            if shutdown_started.is_set():
+                return
+
+            shutdown_started.set()
+
+            print(
+                "\n[ASR] Graceful shutdown requested.",
+                flush=True,
+            )
+
+            threading.Thread(
+                target=server.shutdown,
+                daemon=True,
+            ).start()
+
+        signal.signal(signal.SIGTERM, handle_shutdown)
+        signal.signal(signal.SIGINT, handle_shutdown)
 
         try:
             server.serve_forever()
 
-        except KeyboardInterrupt:
-            print("\n[ASR] Shutting down...", flush=True)
-
         finally:
+            print("[ASR] Cleaning up...", flush=True)
+
             server.server_close()
             SOCKET_PATH.unlink(missing_ok=True)
+
+            print("[ASR] Shutdown complete.", flush=True)
 
 
 if __name__ == "__main__":

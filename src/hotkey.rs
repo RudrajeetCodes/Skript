@@ -12,6 +12,7 @@ use tokio::{
     io::AsyncWriteExt,
     net::UnixStream,
     process::Command,
+    sync::Mutex,
     task::JoinHandle,
     time::{interval, sleep, Duration},
 };
@@ -22,11 +23,9 @@ use crate::audio_processor::preprocess;
 const SHORTCUT_ID: &str = "skript-toggle-recording-v2";
 const EXTENSION_ID: &str = "skript-overlay@local";
 
-/// Owns one persistent connection to the GNOME Shell extension.
-/// All writes are serialized so commands cannot interleave.
-/// Sends individual commands to the GNOME Shell extension.
 struct OverlayClient {
     socket_path: PathBuf,
+    recovery_lock: Mutex<()>,
 }
 
 impl OverlayClient {
@@ -39,41 +38,100 @@ impl OverlayClient {
             PathBuf::from(runtime_dir).join("skript-overlay.sock");
 
         for _ in 0..50 {
-            match UnixStream::connect(&socket_path).await {
-                Ok(stream) => {
-                    drop(stream);
+            if let Ok(stream) = UnixStream::connect(&socket_path).await {
+                drop(stream);
 
-                    println!("[Skript] Overlay socket ready.");
+                println!("[Skript] Overlay socket ready.");
 
-                    return Ok(Self { socket_path });
-                }
-                Err(_) => {
-                    sleep(Duration::from_millis(100)).await;
-                }
+                return Ok(Self {
+                    socket_path,
+                    recovery_lock: Mutex::new(()),
+                });
             }
+
+            sleep(Duration::from_millis(100)).await;
         }
 
         Err("Could not connect to GNOME overlay socket".into())
     }
 
-    async fn send(&self, command: &str) {
-        let mut stream = match UnixStream::connect(&self.socket_path).await {
-            Ok(stream) => stream,
-            Err(error) => {
-                eprintln!("[Skript] Overlay connection failed: {error}");
-                return;
-            }
-        };
+    async fn send_once(
+        &self,
+        command: &str,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let mut stream = UnixStream::connect(&self.socket_path).await?;
 
         let message = format!("{command}\n");
 
-        if let Err(error) = stream.write_all(message.as_bytes()).await {
-            eprintln!("[Skript] Overlay write failed: {error}");
+        stream.write_all(message.as_bytes()).await?;
+        stream.shutdown().await?;
+
+        Ok(())
+    }
+
+    async fn recover(
+        &self,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        println!("[Skript] Recovering GNOME overlay...");
+
+        let _ = Command::new("gnome-extensions")
+            .args(["disable", EXTENSION_ID])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+
+        let status = Command::new("gnome-extensions")
+            .args(["enable", EXTENSION_ID])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await?;
+
+        if !status.success() {
+            return Err("Could not restart GNOME overlay".into());
+        }
+
+        for _ in 0..50 {
+            if let Ok(stream) = UnixStream::connect(&self.socket_path).await {
+                drop(stream);
+
+                println!("[Skript] GNOME overlay recovered.");
+
+                return Ok(());
+            }
+
+            sleep(Duration::from_millis(100)).await;
+        }
+
+        Err("GNOME overlay socket did not recover".into())
+    }
+
+    async fn send(&self, command: &str) {
+        if self.send_once(command).await.is_ok() {
             return;
         }
 
-        if let Err(error) = stream.shutdown().await {
-            eprintln!("[Skript] Overlay shutdown failed: {error}");
+        eprintln!(
+            "[Skript] Overlay unavailable while sending {command}."
+        );
+
+        let _guard = self.recovery_lock.lock().await;
+
+        // Another task may already have recovered the extension.
+        if UnixStream::connect(&self.socket_path).await.is_err() {
+            if let Err(error) = self.recover().await {
+                eprintln!(
+                    "[Skript] Overlay recovery failed: {error}"
+                );
+                return;
+            }
+        }
+
+        if let Err(error) = self.send_once(command).await {
+            eprintln!(
+                "[Skript] Overlay command failed after recovery: {error}"
+            );
         }
     }
 }
@@ -100,8 +158,11 @@ async fn ensure_overlay(
         PathBuf::from(runtime_dir).join("skript-overlay.sock");
 
     for _ in 0..50 {
-        if tokio::fs::metadata(&socket_path).await.is_ok() {
+        if let Ok(stream) = UnixStream::connect(&socket_path).await {
+            drop(stream);
+
             println!("[Skript] Overlay ready.");
+
             return Ok(());
         }
 
@@ -122,7 +183,7 @@ fn start_waveform_sender(
             ticker.tick().await;
 
             let rms = f32::from_bits(
-                level.load(Ordering::Relaxed)
+                level.load(Ordering::Relaxed),
             );
 
             overlay.send(&format!("LEVEL:{rms:.4}")).await;
