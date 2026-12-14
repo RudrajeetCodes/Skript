@@ -21,6 +21,8 @@ use crate::audio_processor::ProcessedAudio;
 const PYTHON_PATH: &str =
     "/home/nic/.local/share/skript/hinglish-test/.venv/bin/python";
 
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+
 pub struct AsrWorker {
     child: Mutex<Child>,
     socket_path: PathBuf,
@@ -33,7 +35,9 @@ impl AsrWorker {
         let runtime_dir = env::var_os("XDG_RUNTIME_DIR")
             .ok_or("XDG_RUNTIME_DIR is not set")?;
 
-        let socket_path = PathBuf::from(runtime_dir).join("skript-asr.sock");
+        let socket_path = PathBuf::from(runtime_dir)
+            .join("skript-asr.sock");
+
         let project_dir = env::current_dir()?;
         let worker_script = project_dir.join("worker/main.py");
 
@@ -124,7 +128,7 @@ impl AsrWorker {
         audio: &ProcessedAudio,
         mode: &str,
     ) -> Result<String, Box<dyn Error + Send + Sync>> {
-        timeout(Duration::from_secs(120), async {
+        timeout(REQUEST_TIMEOUT, async {
             let mut stream = UnixStream::connect(&self.socket_path).await?;
 
             let mut payload = Vec::with_capacity(audio.samples.len() * 4);
@@ -171,7 +175,12 @@ impl AsrWorker {
             Ok(result["text"].as_str().unwrap_or("").to_owned())
         })
         .await
-        .map_err(|_| "ASR request timed out")?
+        .map_err(|_| -> Box<dyn Error + Send + Sync> {
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "ASR request timed out",
+            ))
+        })?
     }
 
     pub async fn transcribe(
@@ -193,11 +202,27 @@ impl AsrWorker {
 
         match self.send_transcription(audio, mode).await {
             Ok(text) => Ok(text),
+
             Err(first_error) => {
-                if child.try_wait()?.is_some() {
-                    eprintln!(
-                        "[Skript] ASR worker crashed during transcription. Restarting..."
-                    );
+                let worker_exited = child.try_wait()?.is_some();
+
+                let timed_out = first_error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| {
+                        error.kind() == std::io::ErrorKind::TimedOut
+                    });
+
+                if worker_exited || timed_out {
+                    if timed_out && !worker_exited {
+                        eprintln!(
+                            "[Skript] ASR worker timed out. Terminating..."
+                        );
+
+                        child.kill().await?;
+                        let _ = child.wait().await;
+                    }
+
+                    eprintln!("[Skript] Restarting ASR worker...");
 
                     *child = Self::spawn_worker(
                         &self.socket_path,
