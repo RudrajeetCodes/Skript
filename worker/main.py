@@ -1,17 +1,26 @@
-import array
+
 import json
 import os
 import socketserver
 from pathlib import Path
 
+# Privacy and offline settings.
+# Set these before importing Hugging Face libraries.
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+os.environ["DO_NOT_TRACK"] = "1"
+
 import numpy as np
 from faster_whisper import WhisperModel
 from huggingface_hub import snapshot_download
 
+
+# Configuration
 SOCKET_PATH = Path(os.environ["XDG_RUNTIME_DIR"]) / "skript-asr.sock"
 
 MODEL_REPO = "abhishekgautamm/whisper-base-hinglish"
 SAMPLE_RATE = 16_000
+MAX_AUDIO_SECONDS = 600
 
 model = None
 
@@ -30,13 +39,21 @@ def load_model():
         local_files_only=True,
     )
 
+    model_directory = Path(model_path) / "ct2" / "int8"
+
+    if not model_directory.is_dir():
+        raise FileNotFoundError(
+            f"Local INT8 model directory not found: {model_directory}"
+        )
+
     model = WhisperModel(
-        str(Path(model_path) / "ct2" / "int8"),
+        str(model_directory),
         device="cpu",
         compute_type="int8",
     )
 
     print("[ASR] Hinglish model loaded.", flush=True)
+
     return model
 
 
@@ -55,6 +72,7 @@ def read_exact(stream, size):
 
 
 class ASRHandler(socketserver.StreamRequestHandler):
+
     def handle(self):
         while True:
             line = self.rfile.readline(65_537)
@@ -69,51 +87,84 @@ class ASRHandler(socketserver.StreamRequestHandler):
                 request = json.loads(line)
                 request_type = request.get("type")
 
+                # Health check
                 if request_type == "PING":
-                    self.respond({"status": "ok", "message": "ASR worker ready"})
+                    self.respond({
+                        "status": "ok",
+                        "message": "ASR worker ready",
+                    })
                     continue
 
                 if request_type != "TRANSCRIBE":
-                    self.respond({"status": "error", "message": "Unknown request"})
+                    self.respond({
+                        "status": "error",
+                        "message": "Unknown request",
+                    })
                     continue
 
+                # Validate recognition mode
                 if request.get("mode") != "hinglish":
-                    self.respond({"status": "error", "message": "Unsupported mode"})
+                    self.respond({
+                        "status": "error",
+                        "message": "Unsupported mode",
+                    })
                     continue
 
+                # Validate audio format
                 if request.get("sample_rate") != SAMPLE_RATE:
-                    self.respond(
-                        {"status": "error", "message": "Expected 16000 Hz audio"}
-                    )
+                    self.respond({
+                        "status": "error",
+                        "message": "Expected 16000 Hz audio",
+                    })
                     continue
 
                 if request.get("channels") != 1:
-                    self.respond({"status": "error", "message": "Expected mono audio"})
+                    self.respond({
+                        "status": "error",
+                        "message": "Expected mono audio",
+                    })
                     continue
 
                 if request.get("format") != "f32le":
-                    self.respond({"status": "error", "message": "Expected f32le audio"})
+                    self.respond({
+                        "status": "error",
+                        "message": "Expected f32le audio",
+                    })
                     continue
 
+                # Validate sample count
                 sample_count = request.get("sample_count")
 
                 if (
                     not isinstance(sample_count, int)
-                    or not 0 < sample_count <= 16_000 * 600
+                    or isinstance(sample_count, bool)
+                    or not 0 < sample_count <= SAMPLE_RATE * MAX_AUDIO_SECONDS
                 ):
-                    self.respond({"status": "error", "message": "Invalid sample count"})
+                    self.respond({
+                        "status": "error",
+                        "message": "Invalid sample count",
+                    })
                     continue
 
-                payload = read_exact(self.rfile, sample_count * 4)
+                # Receive audio through local Unix socket
+                payload = read_exact(
+                    self.rfile,
+                    sample_count * 4,
+                )
 
-                audio = np.frombuffer(payload, dtype="<f4")
+                audio = np.frombuffer(
+                    payload,
+                    dtype="<f4",
+                )
 
                 if not np.isfinite(audio).all():
-                    self.respond(
-                        {"status": "error", "message": "Invalid audio samples"}
-                    )
+                    self.respond({
+                        "status": "error",
+                        "message": "Invalid audio samples",
+                    })
                     continue
 
+                # Load model only when first transcription arrives
                 recognizer = load_model()
 
                 segments, info = recognizer.transcribe(
@@ -123,26 +174,31 @@ class ASRHandler(socketserver.StreamRequestHandler):
                     without_timestamps=True,
                 )
 
-                transcription = "".join(segment.text for segment in segments).strip()
+                transcription = "".join(
+                    segment.text for segment in segments
+                ).strip()
 
-                self.respond(
-                    {
-                        "status": "ok",
-                        "text": transcription,
-                        "language": info.language,
-                    }
-                )
+                self.respond({
+                    "status": "ok",
+                    "text": transcription,
+                    "language": info.language,
+                })
 
             except Exception as error:
-                self.respond(
-                    {
-                        "status": "error",
-                        "message": str(error),
-                    }
+                print(
+                    f"[ASR] Request failed: {error}",
+                    flush=True,
                 )
 
+                self.respond({
+                    "status": "error",
+                    "message": str(error),
+                })
+
     def respond(self, data):
-        self.wfile.write(json.dumps(data).encode("utf-8") + b"\n")
+        response = json.dumps(data).encode("utf-8") + b"\n"
+
+        self.wfile.write(response)
         self.wfile.flush()
 
 
@@ -151,7 +207,10 @@ class ASRServer(socketserver.ThreadingUnixStreamServer):
 
 
 def main():
-    SOCKET_PATH.parent.mkdir(parents=True, exist_ok=True)
+    SOCKET_PATH.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
 
     if SOCKET_PATH.exists():
         SOCKET_PATH.unlink()
@@ -159,13 +218,27 @@ def main():
     with ASRServer(str(SOCKET_PATH), ASRHandler) as server:
         os.chmod(SOCKET_PATH, 0o600)
 
-        print(f"[ASR] Worker listening on {SOCKET_PATH}", flush=True)
-        print("[ASR] No model loaded yet.", flush=True)
+        print(
+            f"[ASR] Worker listening on {SOCKET_PATH}",
+            flush=True,
+        )
+
+        print(
+            "[ASR] Offline mode enabled.",
+            flush=True,
+        )
+
+        print(
+            "[ASR] No model loaded yet.",
+            flush=True,
+        )
 
         try:
             server.serve_forever()
+
         except KeyboardInterrupt:
             print("\n[ASR] Shutting down...", flush=True)
+
         finally:
             server.server_close()
             SOCKET_PATH.unlink(missing_ok=True)
