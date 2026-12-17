@@ -5,39 +5,100 @@ ROOT="${HOME}/.local/share/skript"
 STATE="${HOME}/.local/state/skript"
 ORIGINAL="${STATE}/original"
 MANIFEST="${STATE}/manifest"
+BIN="${HOME}/.local/bin"
+DESKTOP="${HOME}/.local/share/applications"
+APP="skript-overlay@local"
 
 [[ $EUID -ne 0 ]] || {
     echo "Do not run as root." >&2
     exit 1
 }
+
 [[ -f "$MANIFEST" ]] || {
     echo "Skript manifest not found. Nothing removed."
     exit 1
 }
 
+key() {
+    printf '%s' "$1" | sha256sum | cut -d' ' -f1
+}
+
+# Only permit paths that the Skript installer is expected to manage.
+allowed_target() {
+    case "$1" in
+        "${ROOT}/bin/skript" | \
+        "${ROOT}/worker/main.py" | \
+        "${ROOT}/LICENSE" | \
+        "${ROOT}/MODEL-LICENSE.md" | \
+        "${ROOT}/venv" | \
+        "${BIN}/skript" | \
+        "${DESKTOP}/skript.desktop" | \
+        "${DESKTOP}/io.github.rudrajeetcodes.skript.desktop" | \
+        "${HOME}/.local/share/gnome-shell/extensions/${APP}" )
+            return 0
+            ;;
+        "${ROOT}/models/hinglish/ct2/int8/config.json" | \
+        "${ROOT}/models/hinglish/ct2/int8/model.bin" | \
+        "${ROOT}/models/hinglish/ct2/int8/tokenizer.json" | \
+        "${ROOT}/models/hinglish/ct2/int8/vocabulary.json" | \
+        "${ROOT}/models/hinglish/ct2/int8/preprocessor_config.json" )
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+# Validate every manifest entry before making any changes.
+while IFS='|' read -r target hash extra; do
+    [[ -n "$target" && -n "$hash" && -z "${extra:-}" ]] || {
+        echo "Invalid manifest entry. Aborting." >&2
+        exit 1
+    }
+
+    allowed_target "$target" || {
+        echo "Unsafe manifest path: $target" >&2
+        exit 1
+    }
+
+    [[ "$hash" =~ ^[a-f0-9]{64}$ ]] || {
+        echo "Invalid backup key for: $target" >&2
+        exit 1
+    }
+
+    [[ "$(key "$target")" == "$hash" ]] || {
+        echo "Manifest hash mismatch for: $target" >&2
+        exit 1
+    }
+
+    backup="${ORIGINAL}/${hash}"
+
+    if [[ ! -e "$backup" && ! -L "$backup" &&
+          ! -f "${backup}.absent" ]]; then
+        echo "Missing original backup for: $target" >&2
+        exit 1
+    fi
+done < "$MANIFEST"
+
 read -r -p "Uninstall Skript and restore original files? [y/N] " answer
 [[ "$answer" =~ ^[Yy]$ ]] || exit 0
 
 if command -v gnome-extensions >/dev/null 2>&1; then
-    gnome-extensions disable skript-overlay@local 2>/dev/null || true
+    gnome-extensions disable "$APP" 2>/dev/null || true
 fi
 
 while IFS='|' read -r target hash; do
-    [[ -n "$target" && -n "$hash" ]] || continue
     backup="${ORIGINAL}/${hash}"
 
     rm -rf -- "$target"
 
-    if [[ -e "${backup}.absent" ]]; then
+    if [[ -f "${backup}.absent" ]]; then
         continue
     fi
 
-    if [[ -e "$backup" || -L "$backup" ]]; then
-        mkdir -p "$(dirname "$target")"
-        cp -a "$backup" "$target"
-    else
-        echo "Warning: missing original backup for $target" >&2
-    fi
+    mkdir -p "$(dirname "$target")"
+    cp -a "$backup" "$target"
 done < "$MANIFEST"
 
 if [[ -f "${STATE}/created-ydotool-dropin" ]]; then
@@ -55,8 +116,6 @@ rmdir "${ROOT}/models/hinglish/ct2" 2>/dev/null || true
 rmdir "${ROOT}/models/hinglish" 2>/dev/null || true
 rmdir "${ROOT}/models" 2>/dev/null || true
 
-rm -rf "$STATE"
-echo "Skript uninstalled. Unrelated user data and ydotool package preserved."
-EOF
-chmod +x uninstall.sh
+rm -rf -- "$STATE"
 
+echo "Skript uninstalled. Original files restored; unrelated user data and ydotool package preserved."

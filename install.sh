@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 APP="skript-overlay@local"
+APP_ID="io.github.rudrajeetcodes.skript"
 PKG="skript-linux-x86_64"
 ROOT="${HOME}/.local/share/skript"
 STATE="${HOME}/.local/state/skript"
@@ -9,6 +10,7 @@ ORIGINAL="${STATE}/original"
 MANIFEST="${STATE}/manifest"
 BIN="${HOME}/.local/bin"
 DESKTOP="${HOME}/.local/share/applications"
+DESKTOP_FILE="${DESKTOP}/${APP_ID}.desktop"
 EXT="${HOME}/.local/share/gnome-shell/extensions/${APP}"
 URL="https://github.com/RudrajeetCodes/Skript/releases/latest/download/${PKG}.tar.gz"
 
@@ -16,6 +18,7 @@ TMP="$(mktemp -d)"
 SNAP=""
 ACTIVE=0
 CREATED_DROPIN=0
+MANIFEST_EXISTED=0
 SOCKET=""
 
 log() { echo "[Skript] $*"; }
@@ -42,9 +45,16 @@ rollback() {
         restore "$target" "${SNAP}/${hash}"
     done < "${SNAP}/targets"
 
+    if [[ "$MANIFEST_EXISTED" == 1 ]]; then
+        cp -a "${SNAP}/manifest.before" "$MANIFEST"
+    else
+        rm -f "$MANIFEST"
+    fi
+
     if [[ "$CREATED_DROPIN" == 1 ]]; then
         sudo rm -f /etc/systemd/system/ydotool.service.d/skript.conf
         sudo systemctl daemon-reload || true
+        rm -f "${STATE}/created-ydotool-dropin"
     fi
 }
 
@@ -136,7 +146,12 @@ else
 fi
 
 mkdir -p "$STATE" "$ORIGINAL" "$BIN" "$DESKTOP"
-touch "$MANIFEST"
+
+if [[ -f "$MANIFEST" ]]; then
+    MANIFEST_EXISTED=1
+else
+    touch "$MANIFEST"
+fi
 
 TARGETS=(
     "${ROOT}/bin/skript"
@@ -145,6 +160,7 @@ TARGETS=(
     "${ROOT}/MODEL-LICENSE.md"
     "${BIN}/skript"
     "${DESKTOP}/skript.desktop"
+    "${DESKTOP}/${APP_ID}.desktop"
     "$EXT"
 )
 for f in "${MODELS[@]}"; do
@@ -153,7 +169,9 @@ done
 [[ "$REUSE_VENV" == 1 ]] || TARGETS+=("${ROOT}/venv")
 
 SNAP="$(mktemp -d "${STATE}/transaction.XXXXXX")"
+cp -a "$MANIFEST" "${SNAP}/manifest.before"
 touch "${SNAP}/targets"
+ACTIVE=1
 
 for target in "${TARGETS[@]}"; do
     hash="$(key "$target")"
@@ -175,8 +193,6 @@ for target in "${TARGETS[@]}"; do
     fi
     printf '%s|%s\n' "$target" "$hash" >> "${SNAP}/targets"
 done
-
-ACTIVE=1
 
 log "Installing application..."
 mkdir -p "${ROOT}/bin" "${ROOT}/worker" "${ROOT}/models/hinglish/ct2/int8"
@@ -208,7 +224,7 @@ exec "\${SKRIPT_DATA_DIR}/bin/skript" "\$@"
 LAUNCHER
 chmod 755 "${BIN}/skript"
 
-cat > "${DESKTOP}/skript.desktop" <<DESKTOP_ENTRY
+cat > "$DESKTOP_FILE" <<DESKTOP_ENTRY
 [Desktop Entry]
 Name=Skript
 Comment=Offline voice-to-text
@@ -218,7 +234,9 @@ Type=Application
 Categories=Utility;Accessibility;
 StartupNotify=false
 DESKTOP_ENTRY
-chmod 644 "${DESKTOP}/skript.desktop"
+chmod 644 "$DESKTOP_FILE"
+# Remove the obsolete entry; its original state is recorded in the manifest.
+rm -f "${DESKTOP}/skript.desktop"
 
 EXT_STAGE="${TMP}/extension"
 mkdir -p "$EXT_STAGE" "$(dirname "$EXT")"
@@ -248,13 +266,33 @@ fi
 sudo systemctl enable --now ydotool.service
 sudo systemctl restart ydotool.service
 
+
 if command -v gnome-extensions >/dev/null 2>&1; then
-    if ! gnome-extensions enable "$APP"; then
-        warn "GNOME has not discovered the extension yet. Log out and back in, then enable it with: gnome-extensions enable $APP"
+    ENABLED=0
+
+    for _ in {1..5}; do
+        if gnome-extensions enable "$APP" &&
+           gsettings get org.gnome.shell enabled-extensions |
+               grep -Fq "'${APP}'"; then
+            ENABLED=1
+            break
+        fi
+
+        sleep 1
+    done
+
+    if [[ "$ENABLED" == 1 ]]; then
+        log "GNOME overlay successfully enabled."
+    else
+        warn "Could not enable the GNOME overlay automatically."
+        warn "Try: gnome-extensions enable $APP"
+        warn "You may need to log out and back in."
     fi
 else
-    warn "GNOME extensions CLI unavailable. Log out and back in, then enable $APP."
+    warn "GNOME extensions CLI unavailable."
+    warn "Enable $APP manually after installing the GNOME extensions CLI."
 fi
+
 
 ACTIVE=0
 log "Installation successful."

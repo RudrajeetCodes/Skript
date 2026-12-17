@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
+use ashpd::{register_host_app, AppID};
 use futures_util::StreamExt;
 
 use tokio::{
@@ -22,6 +23,7 @@ use crate::audio_processor::preprocess;
 
 const SHORTCUT_ID: &str = "skript-toggle-recording-v2";
 const EXTENSION_ID: &str = "skript-overlay@local";
+const APP_ID: &str = "io.github.rudrajeetcodes.skript";
 
 struct OverlayClient {
     socket_path: PathBuf,
@@ -211,6 +213,14 @@ pub async fn run(
     ensure_overlay().await?;
 
     let overlay = Arc::new(OverlayClient::connect().await?);
+
+    // Register the application with the desktop portal.
+    println!("[Skript] Registering application with desktop portal...");
+
+    let app_id: AppID = APP_ID.try_into()?;
+    register_host_app(app_id).await?;
+
+    println!("[Skript] Application registered.");
 
     println!("[Skript] Initializing global shortcut portal...");
 
