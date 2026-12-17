@@ -20,6 +20,7 @@ SOCKET=""
 
 log() { echo "[Skript] $*"; }
 die() { echo "[Error] $*" >&2; exit 1; }
+warn() { echo "[Warning] $*" >&2; }
 key() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 
 MODELS=(config.json model.bin tokenizer.json vocabulary.json preprocessor_config.json)
@@ -248,12 +249,13 @@ sudo systemctl enable --now ydotool.service
 sudo systemctl restart ydotool.service
 
 if command -v gnome-extensions >/dev/null 2>&1; then
-    gnome-extensions enable "$APP" ||
-        warn "Extension may require logout/login."
+    if ! gnome-extensions enable "$APP"; then
+        warn "GNOME has not discovered the extension yet. Log out and back in, then enable it with: gnome-extensions enable $APP"
+    fi
+else
+    warn "GNOME extensions CLI unavailable. Log out and back in, then enable $APP."
 fi
 
 ACTIVE=0
 log "Installation successful."
 log "Launch with: ${BIN}/skript"
-EOF
-chmod +x install.sh
