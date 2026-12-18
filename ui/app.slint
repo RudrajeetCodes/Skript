@@ -1,0 +1,214 @@
+
+import { Overlay as RecordingOverlay } from "overlay.slint";
+
+export { RecordingOverlay as Overlay }
+
+export component SettingsWindow inherits Window {
+    title: "Skript Settings";
+    width: 900px;
+    height: 600px;
+    background: transparent;
+
+    in-out property <int> selected-page: 0;
+
+    // MAIN BACKGROUND
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 18px;
+        background: #faf9ff;
+        clip: true;
+    }
+
+    // SIDEBAR
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 220px;
+        height: 100%;
+        border-radius: 18px;
+        background: #f4f2fc;
+        clip: true;
+
+        // SKRIPT LOGO
+        Rectangle {
+            x: 30px;
+            y: 30px;
+            width: 60px;
+            height: 60px;
+            border-radius: 15px;
+            background: #11112e;
+
+            Rectangle {
+                x: 12px;
+                y: 23px;
+                width: 4px;
+                height: 14px;
+                border-radius: 2px;
+                background: #36d8ee;
+            }
+
+            Rectangle {
+                x: 20px;
+                y: 15px;
+                width: 4px;
+                height: 30px;
+                border-radius: 2px;
+                background: #35c9ed;
+            }
+
+            Rectangle {
+                x: 28px;
+                y: 10px;
+                width: 4px;
+                height: 40px;
+                border-radius: 2px;
+                background: #6485ff;
+            }
+
+            Rectangle {
+                x: 36px;
+                y: 17px;
+                width: 4px;
+                height: 26px;
+                border-radius: 2px;
+                background: #a66aff;
+            }
+        }
+
+        // BRANDING
+        Text {
+            x: 103px;
+            y: 43px;
+            text: "Skript";
+            font-family: "Silkscreen";
+            font-size: 17px;
+            color: #080817;
+            vertical-alignment: center;
+        }
+
+        Text {
+            x: 104px;
+            y: 70px;
+            text: "v1.1.0";
+            font-size: 12px;
+            color: #414056;
+        }
+
+        // NAVIGATION
+        for item[index] in [
+            { name: "General", symbol: "⌂" },
+            { name: "Audio", symbol: "♫" },
+            { name: "Transcription", symbol: "文" },
+            { name: "Model & Performance", symbol: "▦" },
+            { name: "Appearance", symbol: "▱" },
+            { name: "About", symbol: "ⓘ" }
+        ]: Rectangle {
+            x: 13px;
+            y: 120px + index * 44px;
+            width: 194px;
+            height: 40px;
+            border-radius: 9px;
+
+            background: root.selected-page == index
+                ? #4387ed
+                : transparent;
+
+            Text {
+                x: 12px;
+                width: 26px;
+                height: 40px;
+                text: item.symbol;
+                font-size: 19px;
+                color: root.selected-page == index
+                    ? #ffffff
+                    : #292940;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            Text {
+                x: 58px;
+                height: 40px;
+                text: item.name;
+                font-size: 12px;
+                font-weight: 600;
+                color: root.selected-page == index
+                    ? #ffffff
+                    : #171729;
+                vertical-alignment: center;
+            }
+
+            TouchArea {
+                width: parent.width;
+                height: parent.height;
+
+                clicked => {
+                    root.selected-page = index;
+                }
+            }
+        }
+
+        // PIXEL ART LANDSCAPE
+        Image {
+            x: 0px;
+            y: 460px;
+            width: 220px;
+            height: 140px;
+            source: @image-url("../assets/sidebar-landscape.png");
+            image-fit: contain;
+            vertical-alignment: bottom;
+            horizontal-alignment: center;
+        }
+
+        // WHITE FOG OVER LANDSCAPE
+        Rectangle {
+            x: 0px;
+            y: 545px;
+            width: 220px;
+            height: 65px;
+
+            background: @linear-gradient(
+                180deg,
+                #f4f2fc00 0%,
+                #f4f2fc55 45%,
+                #f4f2fccc 100%
+            );
+        }
+    }
+
+    // MAIN CONTENT
+    Rectangle {
+        x: 220px;
+        y: 0px;
+        width: 680px;
+        height: 100%;
+        border-radius: 18px;
+        background: #faf9ff;
+
+        Text {
+            x: 38px;
+            y: 35px;
+            text: "General";
+            font-family: "Silkscreen";
+            font-size: 19px;
+            color: #171729;
+        }
+
+        Text {
+            x: 39px;
+            y: 76px;
+            text: "Manage your Skript preferences.";
+            font-size: 12px;
+            color: #55546b;
+        }
+
+        Rectangle {
+            x: 38px;
+            y: 111px;
+            width: 612px;
+            height: 1px;
+            background: #e5e3ed;
+        }
+    }
+}
