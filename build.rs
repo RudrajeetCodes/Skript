@@ -1,5 +1,4 @@
-
 fn main() {
-    slint_build::compile("ui/overlay.slint")
+    slint_build::compile("ui/settings.slint")
         .expect("Failed to compile Skript UI");
 }

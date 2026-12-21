@@ -12,12 +12,9 @@ pub struct InstanceLock {
 
 impl InstanceLock {
     pub fn acquire() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let runtime_dir =
-            env::var_os("XDG_RUNTIME_DIR")
-                .ok_or("XDG_RUNTIME_DIR is not set")?;
+        let runtime_dir = env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
 
-        let lock_path = PathBuf::from(runtime_dir)
-            .join("skript.lock");
+        let lock_path = PathBuf::from(runtime_dir).join("skript.lock");
 
         let file = OpenOptions::new()
             .read(true)

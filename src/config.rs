@@ -1,0 +1,83 @@
+
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+
+use serde_json::{json, Value};
+
+const APP_DIR: &str = "skript";
+const CONFIG_FILE: &str = "config.json";
+
+const DEFAULT_MICROPHONE: &str = "Default Microphone";
+const DEFAULT_KEYBIND: &str = "<Control><Shift>l";
+
+fn config_path() -> PathBuf {
+    let base_dir = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join(".config"))
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    base_dir.join(APP_DIR).join(CONFIG_FILE)
+}
+
+fn load_config() -> Value {
+    fs::read_to_string(config_path())
+        .ok()
+        .and_then(|contents| serde_json::from_str(&contents).ok())
+        .unwrap_or_else(|| json!({}))
+}
+
+fn save_config(config: &Value) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let path = config_path();
+
+    let parent = path
+        .parent()
+        .ok_or("Invalid configuration directory")?;
+
+    fs::create_dir_all(parent)?;
+
+    let contents = serde_json::to_string_pretty(config)?;
+    let temporary_path = path.with_extension("json.tmp");
+
+    fs::write(&temporary_path, contents)?;
+    fs::rename(&temporary_path, &path)?;
+
+    Ok(())
+}
+
+pub fn load_microphone() -> String {
+    load_config()
+        .get("microphone")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(DEFAULT_MICROPHONE)
+        .to_string()
+}
+
+pub fn save_microphone(
+    name: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut config = load_config();
+    config["microphone"] = json!(name);
+    save_config(&config)
+}
+
+pub fn load_keybind() -> String {
+    load_config()
+        .get("keybind")
+        .and_then(Value::as_str)
+        .filter(|key| !key.trim().is_empty())
+        .unwrap_or(DEFAULT_KEYBIND)
+        .to_string()
+}
+
+pub fn save_keybind(
+    keybind: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut config = load_config();
+    config["keybind"] = json!(keybind);
+    save_config(&config)
+}

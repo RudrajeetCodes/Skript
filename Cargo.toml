@@ -13,6 +13,10 @@ path = "src/lib.rs"
 name = "skript"
 path = "src/main.rs"
 
+[[bin]]
+name = "skript-settings"
+path = "src/settings.rs"
+
 [dependencies]
 slint = "1.19"
 ashpd = "0.12.3"

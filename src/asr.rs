@@ -1,4 +1,3 @@
-
 use serde_json::{json, Value};
 use std::{
     env,
@@ -103,14 +102,10 @@ fn resolve_python(data_dir: &Path) -> WorkerResult<PathBuf> {
     // 4. Existing Hinglish development environment.
     let data_home = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("HOME")
-                .map(|home| PathBuf::from(home).join(".local/share"))
-        });
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
 
     if let Some(data_home) = data_home {
-        let legacy_python = data_home
-            .join("skript/hinglish-test/.venv/bin/python");
+        let legacy_python = data_home.join("skript/hinglish-test/.venv/bin/python");
 
         if legacy_python.is_file() {
             return Ok(legacy_python);
@@ -123,33 +118,20 @@ fn resolve_python(data_dir: &Path) -> WorkerResult<PathBuf> {
 
 impl AsrWorker {
     pub async fn start() -> WorkerResult<Self> {
-        let runtime_dir = env::var_os("XDG_RUNTIME_DIR")
-            .ok_or("XDG_RUNTIME_DIR is not set")?;
+        let runtime_dir = env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
 
-        let socket_path = PathBuf::from(runtime_dir)
-            .join("skript-asr.sock");
+        let socket_path = PathBuf::from(runtime_dir).join("skript-asr.sock");
 
         let data_dir = resolve_data_dir()?;
         let worker_script = data_dir.join("worker/main.py");
         let python_path = resolve_python(&data_dir)?;
 
-        println!(
-            "[Skript] Application directory: {}",
-            data_dir.display()
-        );
+        println!("[Skript] Application directory: {}", data_dir.display());
 
-        println!(
-            "[Skript] Using Python: {}",
-            python_path.display()
-        );
+        println!("[Skript] Using Python: {}", python_path.display());
 
-        let child = Self::spawn_worker(
-            &socket_path,
-            &worker_script,
-            &data_dir,
-            &python_path,
-        )
-        .await?;
+        let child =
+            Self::spawn_worker(&socket_path, &worker_script, &data_dir, &python_path).await?;
 
         Ok(Self {
             child: Mutex::new(child),
@@ -183,9 +165,7 @@ impl AsrWorker {
 
         for _ in 0..100 {
             if let Some(status) = child.try_wait()? {
-                return Err(
-                    format!("ASR worker exited unexpectedly: {status}").into()
-                );
+                return Err(format!("ASR worker exited unexpectedly: {status}").into());
             }
 
             if let Ok(stream) = UnixStream::connect(socket_path).await {
@@ -230,15 +210,11 @@ impl AsrWorker {
             }
 
             Ok(Err(error)) => {
-                eprintln!(
-                    "[Skript] Error waiting for ASR worker: {error}"
-                );
+                eprintln!("[Skript] Error waiting for ASR worker: {error}");
             }
 
             Err(_) => {
-                eprintln!(
-                    "[Skript] Graceful shutdown timed out. Force killing worker..."
-                );
+                eprintln!("[Skript] Graceful shutdown timed out. Force killing worker...");
 
                 let _ = child.kill().await;
                 let _ = child.wait().await;
@@ -246,14 +222,9 @@ impl AsrWorker {
         }
     }
 
-    async fn ensure_running(
-        &self,
-        child: &mut Child,
-    ) -> WorkerResult<bool> {
+    async fn ensure_running(&self, child: &mut Child) -> WorkerResult<bool> {
         if let Some(status) = child.try_wait()? {
-            eprintln!(
-                "[Skript] ASR worker exited ({status}). Restarting..."
-            );
+            eprintln!("[Skript] ASR worker exited ({status}). Restarting...");
 
             *child = Self::spawn_worker(
                 &self.socket_path,
@@ -269,17 +240,11 @@ impl AsrWorker {
         Ok(false)
     }
 
-    async fn send_transcription(
-        &self,
-        audio: &ProcessedAudio,
-        mode: &str,
-    ) -> WorkerResult<String> {
+    async fn send_transcription(&self, audio: &ProcessedAudio, mode: &str) -> WorkerResult<String> {
         timeout(REQUEST_TIMEOUT, async {
-            let mut stream =
-                UnixStream::connect(&self.socket_path).await?;
+            let mut stream = UnixStream::connect(&self.socket_path).await?;
 
-            let mut payload =
-                Vec::with_capacity(audio.samples.len() * 4);
+            let mut payload = Vec::with_capacity(audio.samples.len() * 4);
 
             for sample in &audio.samples {
                 payload.extend_from_slice(&sample.to_le_bytes());
@@ -307,13 +272,10 @@ impl AsrWorker {
             reader.read_line(&mut response).await?;
 
             if response.is_empty() {
-                return Err(
-                    "ASR worker closed the connection".into()
-                );
+                return Err("ASR worker closed the connection".into());
             }
 
-            let result: Value =
-                serde_json::from_str(&response)?;
+            let result: Value = serde_json::from_str(&response)?;
 
             if result["status"] != "ok" {
                 let message = result["message"]
@@ -323,12 +285,7 @@ impl AsrWorker {
                 return Err(message.to_owned().into());
             }
 
-            Ok(
-                result["text"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_owned()
-            )
+            Ok(result["text"].as_str().unwrap_or("").to_owned())
         })
         .await
         .map_err(|_| -> Box<dyn Error + Send + Sync> {
@@ -339,19 +296,13 @@ impl AsrWorker {
         })?
     }
 
-    pub async fn transcribe(
-        &self,
-        audio: &ProcessedAudio,
-        mode: &str,
-    ) -> WorkerResult<String> {
+    pub async fn transcribe(&self, audio: &ProcessedAudio, mode: &str) -> WorkerResult<String> {
         if mode != "hinglish" {
             return Err("Unsupported recognition mode".into());
         }
 
         if audio.sample_rate != 16_000 || audio.channels != 1 {
-            return Err(
-                "ASR requires 16 kHz mono audio".into()
-            );
+            return Err("ASR requires 16 kHz mono audio".into());
         }
 
         let mut child = self.child.lock().await;
@@ -362,28 +313,20 @@ impl AsrWorker {
             Ok(text) => Ok(text),
 
             Err(first_error) => {
-                let worker_exited =
-                    child.try_wait()?.is_some();
+                let worker_exited = child.try_wait()?.is_some();
 
                 let timed_out = first_error
                     .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| {
-                        error.kind()
-                            == std::io::ErrorKind::TimedOut
-                    });
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::TimedOut);
 
                 if worker_exited || timed_out {
                     if timed_out && !worker_exited {
-                        eprintln!(
-                            "[Skript] ASR worker timed out. Terminating..."
-                        );
+                        eprintln!("[Skript] ASR worker timed out. Terminating...");
 
                         Self::terminate_worker(&mut child).await;
                     }
 
-                    eprintln!(
-                        "[Skript] Restarting ASR worker..."
-                    );
+                    eprintln!("[Skript] Restarting ASR worker...");
 
                     *child = Self::spawn_worker(
                         &self.socket_path,
@@ -393,9 +336,7 @@ impl AsrWorker {
                     )
                     .await?;
 
-                    println!(
-                        "[Skript] Retrying transcription..."
-                    );
+                    println!("[Skript] Retrying transcription...");
 
                     self.send_transcription(audio, mode).await
                 } else {
@@ -406,16 +347,12 @@ impl AsrWorker {
     }
 
     pub async fn shutdown(mut self) {
-        println!(
-            "[Skript] Stopping Python ASR worker..."
-        );
+        println!("[Skript] Stopping Python ASR worker...");
 
         let child = self.child.get_mut();
 
         Self::terminate_worker(child).await;
 
-        println!(
-            "[Skript] Python ASR worker stopped."
-        );
+        println!("[Skript] Python ASR worker stopped.");
     }
 }

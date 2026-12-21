@@ -19,9 +19,7 @@ impl RecordedAudio {
             return 0.0;
         }
 
-        self.samples.len() as f32
-            / self.sample_rate as f32
-            / self.channels as f32
+        self.samples.len() as f32 / self.sample_rate as f32 / self.channels as f32
     }
 
     pub fn save_wav(&self, path: &Path) -> Result<(), Box<dyn Error>> {
@@ -45,6 +43,18 @@ impl RecordedAudio {
     }
 }
 
+pub fn list_input_devices() -> Vec<String> {
+    let host = cpal::default_host();
+
+    host.input_devices()
+        .map(|devices| {
+            devices
+                .filter_map(|device| device.name().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn capture_samples(
     buffer: &Mutex<Vec<f32>>,
     level: &AtomicU32,
@@ -57,7 +67,6 @@ fn capture_samples(
     }
 
     let sum_squares: f32 = converted.iter().map(|sample| sample * sample).sum();
-
     let rms = (sum_squares / converted.len() as f32).sqrt();
 
     level.store(rms.to_bits(), Ordering::Relaxed);
@@ -77,11 +86,26 @@ pub struct AudioRecorder {
 
 impl AudioRecorder {
     pub fn start() -> Result<Self, Box<dyn Error>> {
+        Self::start_with_device(None)
+    }
+
+    pub fn start_with_device(
+        selected_device: Option<&str>,
+    ) -> Result<Self, Box<dyn Error>> {
         let host = cpal::default_host();
 
-        let device: Device = host
-            .default_input_device()
-            .ok_or("No microphone input device found")?;
+        let device: Device = match selected_device {
+            Some(name) => host
+                .input_devices()?
+                .find(|device| {
+                    device.name().map(|device_name| device_name == name).unwrap_or(false)
+                })
+                .ok_or("Selected microphone not found")?,
+
+            None => host
+                .default_input_device()
+                .ok_or("No microphone input device found")?,
+        };
 
         let supported_config = device.default_input_config()?;
 
@@ -156,17 +180,17 @@ impl AudioRecorder {
             }
 
             format => {
-                return Err(
-                    format!("Unsupported microphone format: {format:?}").into()
-                );
+                return Err(format!("Unsupported microphone format: {format:?}").into());
             }
         };
 
         stream.play()?;
 
         println!(
-            "[Skript] Microphone recording started ({} Hz, {} channel(s)).",
-            sample_rate, channels
+            "[Skript] Recording from '{}' ({} Hz, {} channel(s)).",
+            device.name().unwrap_or_else(|_| "Unknown device".to_string()),
+            sample_rate,
+            channels
         );
 
         Ok(Self {

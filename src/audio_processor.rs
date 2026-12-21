@@ -1,4 +1,3 @@
-
 use rubato::{FftFixedInOut, Resampler};
 use std::error::Error;
 
@@ -43,10 +42,7 @@ fn analyze_levels(samples: &[f32]) -> AudioLevels {
         };
     }
 
-    let sum_squares: f64 = samples
-        .iter()
-        .map(|sample| (*sample as f64).powi(2))
-        .sum();
+    let sum_squares: f64 = samples.iter().map(|sample| (*sample as f64).powi(2)).sum();
 
     let rms = (sum_squares / samples.len() as f64).sqrt() as f32;
 
@@ -60,8 +56,7 @@ fn analyze_levels(samples: &[f32]) -> AudioLevels {
         .filter(|sample| sample.abs() < SILENCE_THRESHOLD)
         .count();
 
-    let silence_percent =
-        silent_samples as f32 / samples.len() as f32 * 100.0;
+    let silence_percent = silent_samples as f32 / samples.len() as f32 * 100.0;
 
     AudioLevels {
         rms,
@@ -93,28 +88,25 @@ fn normalize_audio(samples: &mut [f32]) -> f32 {
         return 1.0;
     }
 
-    let active_rms = (
-        active_samples
-            .iter()
-            .map(|sample| (*sample as f64).powi(2))
-            .sum::<f64>()
-            / active_samples.len() as f64
-    ).sqrt() as f32;
+    let active_rms = (active_samples
+        .iter()
+        .map(|sample| (*sample as f64).powi(2))
+        .sum::<f64>()
+        / active_samples.len() as f64)
+        .sqrt() as f32;
 
     if active_rms <= 0.0001 {
         return 1.0;
     }
 
     // Step 3: Calculate conservative gain.
-    let gain = (TARGET_RMS / active_rms)
-        .clamp(MIN_GAIN, MAX_GAIN);
+    let gain = (TARGET_RMS / active_rms).clamp(MIN_GAIN, MAX_GAIN);
 
     // Step 4: Apply gain and soft limiting.
     for sample in samples.iter_mut() {
         let amplified = *sample * gain;
 
-        *sample = PEAK_CEILING
-            * (amplified / PEAK_CEILING).tanh();
+        *sample = PEAK_CEILING * (amplified / PEAK_CEILING).tanh();
     }
 
     gain
@@ -155,10 +147,7 @@ pub fn preprocess(audio: &RecordedAudio) -> Result<ProcessedAudio, Box<dyn Error
 
     println!("[Audio] Input RMS: {:.4}", input_levels.rms);
     println!("[Audio] Input peak: {:.4}", input_levels.peak);
-    println!(
-        "[Audio] Near-silence: {:.1}%",
-        input_levels.silence_percent
-    );
+    println!("[Audio] Near-silence: {:.1}%", input_levels.silence_percent);
 
     // Step 2: Normalize microphone volume.
     let applied_gain = normalize_audio(&mut mono);
@@ -200,11 +189,7 @@ pub fn preprocess(audio: &RecordedAudio) -> Result<ProcessedAudio, Box<dyn Error
         let input_channels = [input.as_slice()];
         let mut output_channels = [vec![0.0_f32; output_frames]];
 
-        resampler.process_into_buffer(
-            &input_channels,
-            &mut output_channels,
-            None,
-        )?;
+        resampler.process_into_buffer(&input_channels, &mut output_channels, None)?;
 
         output.extend_from_slice(&output_channels[0]);
     }
@@ -214,11 +199,7 @@ pub fn preprocess(audio: &RecordedAudio) -> Result<ProcessedAudio, Box<dyn Error
     let input_channels = [silence.as_slice()];
     let mut output_channels = [vec![0.0_f32; output_frames]];
 
-    resampler.process_into_buffer(
-        &input_channels,
-        &mut output_channels,
-        None,
-    )?;
+    resampler.process_into_buffer(&input_channels, &mut output_channels, None)?;
 
     output.extend_from_slice(&output_channels[0]);
 
@@ -230,10 +211,9 @@ pub fn preprocess(audio: &RecordedAudio) -> Result<ProcessedAudio, Box<dyn Error
     output.drain(..output_delay);
 
     // Step 8: Trim padded samples.
-    let expected_length =
-        ((mono.len() as u64 * TARGET_SAMPLE_RATE as u64
-            + audio.sample_rate as u64 / 2)
-            / audio.sample_rate as u64) as usize;
+    let expected_length = ((mono.len() as u64 * TARGET_SAMPLE_RATE as u64
+        + audio.sample_rate as u64 / 2)
+        / audio.sample_rate as u64) as usize;
 
     if output.len() < expected_length {
         return Err("Resampler output is shorter than expected".into());
@@ -356,12 +336,9 @@ mod tests {
 
         let samples: Vec<f32> = (0..sample_rate)
             .flat_map(|i| {
-                let value = (2.0 * std::f32::consts::PI
-                    * frequency
-                    * i as f32
-                    / sample_rate as f32)
-                    .sin()
-                    * 0.5;
+                let value =
+                    (2.0 * std::f32::consts::PI * frequency * i as f32 / sample_rate as f32).sin()
+                        * 0.5;
 
                 [value, value]
             })

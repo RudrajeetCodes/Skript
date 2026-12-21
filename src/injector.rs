@@ -1,10 +1,4 @@
-
-use std::{
-    error::Error,
-    os::unix::fs::FileTypeExt,
-    path::PathBuf,
-    process::Stdio,
-};
+use std::{error::Error, os::unix::fs::FileTypeExt, path::PathBuf, process::Stdio};
 
 use tokio::{
     io::AsyncWriteExt,
@@ -48,30 +42,21 @@ async fn resolve_ydotool_socket() -> InjectorResult<PathBuf> {
 
     for path in unique_candidates {
         if !is_socket(&path) {
-            eprintln!(
-                "[Skript] Skipping unavailable socket: {}",
-                path.display()
-            );
+            eprintln!("[Skript] Skipping unavailable socket: {}", path.display());
             continue;
         }
 
         // ydotoold uses a Unix datagram socket.
         // Verify that the socket can be connected.
-        match timeout(
-            Duration::from_millis(500),
-            async {
-                let socket = UnixDatagram::unbound()?;
-                socket.connect(&path)?;
-                Ok::<(), std::io::Error>(())
-            },
-        )
+        match timeout(Duration::from_millis(500), async {
+            let socket = UnixDatagram::unbound()?;
+            socket.connect(&path)?;
+            Ok::<(), std::io::Error>(())
+        })
         .await
         {
             Ok(Ok(())) => {
-                println!(
-                    "[Skript] Connected to ydotool socket: {}",
-                    path.display()
-                );
+                println!("[Skript] Connected to ydotool socket: {}", path.display());
 
                 return Ok(path);
             }
@@ -85,18 +70,12 @@ async fn resolve_ydotool_socket() -> InjectorResult<PathBuf> {
             }
 
             Err(_) => {
-                eprintln!(
-                    "[Skript] Socket connection timed out: {}",
-                    path.display()
-                );
+                eprintln!("[Skript] Socket connection timed out: {}", path.display());
             }
         }
     }
 
-    Err(
-        "No responsive ydotool daemon found. Ensure ydotool.service is running."
-            .into(),
-    )
+    Err("No responsive ydotool daemon found. Ensure ydotool.service is running.".into())
 }
 
 async fn set_clipboard(text: &str) -> InjectorResult<()> {
@@ -106,10 +85,7 @@ async fn set_clipboard(text: &str) -> InjectorResult<()> {
         .stdin(Stdio::piped())
         .spawn()?;
 
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or("Could not open wl-copy stdin")?;
+    let mut stdin = child.stdin.take().ok_or("Could not open wl-copy stdin")?;
 
     stdin.write_all(text.as_bytes()).await?;
     drop(stdin);
@@ -158,9 +134,7 @@ pub async fn inject_text(text: &str) -> InjectorResult<()> {
         Ok(status) if status.success() => status,
 
         Ok(_) => {
-            eprintln!(
-                "[Skript] Paste failed. Transcription remains in clipboard."
-            );
+            eprintln!("[Skript] Paste failed. Transcription remains in clipboard.");
             return Err("ydotool paste failed. Transcription remains in clipboard.".into());
         }
 
@@ -178,9 +152,7 @@ pub async fn inject_text(text: &str) -> InjectorResult<()> {
     // Restore previous text clipboard only after successful paste.
     if let Some(previous_text) = previous_text {
         if let Err(error) = set_clipboard(&previous_text).await {
-            eprintln!(
-                "[Skript] Clipboard restoration failed: {error}"
-            );
+            eprintln!("[Skript] Clipboard restoration failed: {error}");
         }
     }
 

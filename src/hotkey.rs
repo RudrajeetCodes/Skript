@@ -21,9 +21,10 @@ use tokio::{
 use crate::audio::AudioRecorder;
 use crate::audio_processor::preprocess;
 
-const SHORTCUT_ID: &str = "skript-toggle-recording-v2";
+const SHORTCUT_ID: &str = "skript-push-to-talk-v2";
 const EXTENSION_ID: &str = "skript-overlay@local";
 const APP_ID: &str = "io.github.rudrajeetcodes.skript";
+const DEFAULT_MICROPHONE: &str = "Default Microphone";
 
 struct OverlayClient {
     socket_path: PathBuf,
@@ -31,13 +32,11 @@ struct OverlayClient {
 }
 
 impl OverlayClient {
-    async fn connect(
-    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+    async fn connect() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let runtime_dir =
             env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
 
-        let socket_path =
-            PathBuf::from(runtime_dir).join("skript-overlay.sock");
+        let socket_path = PathBuf::from(runtime_dir).join("skript-overlay.sock");
 
         for _ in 0..50 {
             if let Ok(stream) = UnixStream::connect(&socket_path).await {
@@ -62,7 +61,6 @@ impl OverlayClient {
         command: &str,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let mut stream = UnixStream::connect(&self.socket_path).await?;
-
         let message = format!("{command}\n");
 
         stream.write_all(message.as_bytes()).await?;
@@ -71,9 +69,7 @@ impl OverlayClient {
         Ok(())
     }
 
-    async fn recover(
-        &self,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    async fn recover(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         println!("[Skript] Recovering GNOME overlay...");
 
         let _ = Command::new("gnome-extensions")
@@ -97,9 +93,7 @@ impl OverlayClient {
         for _ in 0..50 {
             if let Ok(stream) = UnixStream::connect(&self.socket_path).await {
                 drop(stream);
-
                 println!("[Skript] GNOME overlay recovered.");
-
                 return Ok(());
             }
 
@@ -114,32 +108,24 @@ impl OverlayClient {
             return;
         }
 
-        eprintln!(
-            "[Skript] Overlay unavailable while sending {command}."
-        );
+        eprintln!("[Skript] Overlay unavailable while sending {command}.");
 
         let _guard = self.recovery_lock.lock().await;
 
-        // Another task may already have recovered the extension.
         if UnixStream::connect(&self.socket_path).await.is_err() {
             if let Err(error) = self.recover().await {
-                eprintln!(
-                    "[Skript] Overlay recovery failed: {error}"
-                );
+                eprintln!("[Skript] Overlay recovery failed: {error}");
                 return;
             }
         }
 
         if let Err(error) = self.send_once(command).await {
-            eprintln!(
-                "[Skript] Overlay command failed after recovery: {error}"
-            );
+            eprintln!("[Skript] Overlay command failed after recovery: {error}");
         }
     }
 }
 
-async fn ensure_overlay(
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn ensure_overlay() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("[Skript] Starting GNOME overlay...");
 
     let status = Command::new("gnome-extensions")
@@ -156,15 +142,12 @@ async fn ensure_overlay(
     let runtime_dir =
         env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
 
-    let socket_path =
-        PathBuf::from(runtime_dir).join("skript-overlay.sock");
+    let socket_path = PathBuf::from(runtime_dir).join("skript-overlay.sock");
 
     for _ in 0..50 {
         if let Ok(stream) = UnixStream::connect(&socket_path).await {
             drop(stream);
-
             println!("[Skript] Overlay ready.");
-
             return Ok(());
         }
 
@@ -183,19 +166,13 @@ fn start_waveform_sender(
 
         loop {
             ticker.tick().await;
-
-            let rms = f32::from_bits(
-                level.load(Ordering::Relaxed),
-            );
-
+            let rms = f32::from_bits(level.load(Ordering::Relaxed));
             overlay.send(&format!("LEVEL:{rms:.4}")).await;
         }
     })
 }
 
-fn start_overlay_heartbeat(
-    overlay: Arc<OverlayClient>,
-) -> JoinHandle<()> {
+fn start_overlay_heartbeat(overlay: Arc<OverlayClient>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut ticker = interval(Duration::from_secs(1));
 
@@ -206,22 +183,19 @@ fn start_overlay_heartbeat(
     })
 }
 
-pub async fn run(
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let asr_worker = crate::asr::AsrWorker::start().await?;
 
     ensure_overlay().await?;
 
     let overlay = Arc::new(OverlayClient::connect().await?);
 
-    // Register the application with the desktop portal.
     println!("[Skript] Registering application with desktop portal...");
 
     let app_id: AppID = APP_ID.try_into()?;
     register_host_app(app_id).await?;
 
     println!("[Skript] Application registered.");
-
     println!("[Skript] Initializing global shortcut portal...");
 
     let portal = GlobalShortcuts::new().await?;
@@ -230,16 +204,16 @@ pub async fn run(
     let mut activated = portal.receive_activated().await?;
     let mut deactivated = portal.receive_deactivated().await?;
 
-    let shortcut = NewShortcut::new(
-        SHORTCUT_ID,
-        "Start or stop Skript voice recording",
-    )
-    .preferred_trigger("<Control><Shift>l");
+    // Load shortcut from persistent configuration.
+    let keybind = crate::config::load_keybind();
 
-    let request = portal
-        .bind_shortcuts(&session, &[shortcut], None)
-        .await?;
+    println!("[Skript] Configured shortcut: {keybind}");
 
+    let shortcut =
+        NewShortcut::new(SHORTCUT_ID, "Hold to record with Skript")
+            .preferred_trigger(Some(keybind.as_str()));
+
+    let request = portal.bind_shortcuts(&session, &[shortcut], None).await?;
     let response = request.response()?;
 
     println!("[Skript] Shortcut registered.");
@@ -252,10 +226,9 @@ pub async fn run(
         );
     }
 
-    println!("[Skript] Waiting for Ctrl + Shift + L...");
+    println!("[Skript] Hold your shortcut to record. Release to transcribe.");
 
-    let heartbeat_task =
-        start_overlay_heartbeat(Arc::clone(&overlay));
+    let heartbeat_task = start_overlay_heartbeat(Arc::clone(&overlay));
 
     let mut is_recording = false;
     let mut recorder: Option<AudioRecorder> = None;
@@ -264,8 +237,23 @@ pub async fn run(
     loop {
         tokio::select! {
             Some(event) = activated.next() => {
+                println!("[Skript] HOTKEY ACTIVATED");
+
                 if event.shortcut_id() == SHORTCUT_ID && !is_recording {
-                    match AudioRecorder::start() {
+                    let selected_microphone = crate::config::load_microphone();
+
+                    let microphone = if selected_microphone == DEFAULT_MICROPHONE {
+                        None
+                    } else {
+                        Some(selected_microphone.as_str())
+                    };
+
+                    println!(
+                        "[Skript] Selected microphone: {}",
+                        selected_microphone
+                    );
+
+                    match AudioRecorder::start_with_device(microphone) {
                         Ok(audio_recorder) => {
                             let level = audio_recorder.level_handle();
 
@@ -294,6 +282,8 @@ pub async fn run(
             }
 
             Some(event) = deactivated.next() => {
+                println!("[Skript] HOTKEY DEACTIVATED");
+
                 if event.shortcut_id() == SHORTCUT_ID && is_recording {
                     is_recording = false;
 

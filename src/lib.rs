@@ -1,9 +1,9 @@
 pub mod app;
+pub mod asr;
 pub mod audio;
+pub mod audio_processor;
 pub mod config;
 pub mod hotkey;
 pub mod injector;
-pub mod speech;
-pub mod audio_processor;
-pub mod asr;
 pub mod instance_lock;
+pub mod speech;

@@ -1,91 +1,259 @@
+
 import { Overlay as RecordingOverlay } from "overlay.slint";
 import "../assets/fonts/PixelifySans.ttf";
 export { RecordingOverlay as Overlay }
 
-// All numbers are mockup pixels. Set u to 1px for full mockup size.
-global S { out property <length> u: 0.655px; }
+global S {
+    out property <length> u: 0.655px;
+}
 
 component T inherits Text {
     in property <float> s: 17;
     font-size: s * S.u;
     color: #151a36;
 }
+
 component Icon inherits Path {
     in property <color> c: #27305a;
-    width: 34 * S.u; height: self.width;
-    viewbox-width: 24; viewbox-height: 24;
-    stroke: c; stroke-width: 2.6 * S.u; fill: transparent;
+    width: 34 * S.u;
+    height: self.width;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: c;
+    stroke-width: 2.6 * S.u;
+    fill: transparent;
 }
+
 component Card inherits Rectangle {
-    border-radius: 20 * S.u; border-width: 1px;
-    border-color: #dddcef; background: #fbfaff;
-    drop-shadow-blur: 8 * S.u; drop-shadow-color: #3a3a8012; drop-shadow-offset-y: 2 * S.u;
+    border-radius: 20 * S.u;
+    border-width: 1px;
+    border-color: #dddcef;
+    background: #fbfaff;
+    drop-shadow-blur: 8 * S.u;
+    drop-shadow-color: #3a3a8012;
+    drop-shadow-offset-y: 2 * S.u;
 }
+
 component Bubble inherits Rectangle {
     in property <string> d;
-    width: 70 * S.u; height: 54 * S.u; border-radius: 26 * S.u; background: #f0eefb;
-    Icon { commands: d; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+    width: 70 * S.u;
+    height: 54 * S.u;
+    border-radius: 26 * S.u;
+    background: #f0eefb;
+
+    Icon {
+        commands: d;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
 }
+
 component Badge inherits Rectangle {
     in property <string> label;
     in property <color> fg: #13753a;
-    height: 33 * S.u; border-radius: self.height / 2; background: #dcf8e4;
-    T { text: label; s: 17; font-weight: 600; color: fg; x: 0; y: 0; width: parent.width; height: parent.height; horizontal-alignment: center; vertical-alignment: center; }
+    height: 33 * S.u;
+    border-radius: self.height / 2;
+    background: #dcf8e4;
+
+    T {
+        text: label;
+        s: 17;
+        font-weight: 600;
+        color: fg;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
 }
+
 component Toggle inherits Rectangle {
     in-out property <bool> checked: true;
     callback toggled(bool);
-    width: 66 * S.u; height: 36 * S.u; border-radius: self.height / 2;
+
+    width: 66 * S.u;
+    height: 36 * S.u;
+    border-radius: self.height / 2;
     background: checked ? #3f86f5 : #c9c8da;
+
     Rectangle {
-        width: 30 * S.u; height: self.width; border-radius: self.width / 2; background: white;
-        y: 3 * S.u; x: root.checked ? 33 * S.u : 3 * S.u;
-        animate x { duration: 140ms; easing: ease-out; }
+        width: 30 * S.u;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: white;
+        y: 3 * S.u;
+        x: root.checked ? 33 * S.u : 3 * S.u;
+        animate x {
+            duration: 140ms;
+            easing: ease-out;
+        }
     }
-    TouchArea { mouse-cursor: pointer; clicked => { root.checked = !root.checked; root.toggled(root.checked); } }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
 }
+
 component Logo inherits Rectangle {
-    width: 83 * S.u; height: self.width; border-radius: 19 * S.u; clip: true;
-    Image { source: @image-url("../assets/logo.png"); width: 100%; height: 100%; }
+    width: 83 * S.u;
+    height: self.width;
+    border-radius: 19 * S.u;
+    clip: true;
+
+    Image {
+        source: @image-url("../assets/logo.png");
+        width: 100%;
+        height: 100%;
+    }
 }
 
 export component SettingsWindow inherits Window {
     title: "Skript Settings";
-    width: 1374 * S.u; height: 889 * S.u;
+    width: 1374 * S.u;
+    height: 889 * S.u;
     no-frame: true;
     background: transparent;
     default-font-family: "Pixelify Sans";
 
     in-out property <int> selected-page: 0;
-    in-out property <string> keybind: "Super + V";
+    in-out property <string> keybind: "Ctrl + Shift + L";
     in-out property <[string]> microphones: ["Default Microphone"];
     in-out property <string> microphone: "Default Microphone";
-    in-out property <bool> bilingual: true;
     in-out property <bool> processing: true;
     in property <string> gpu-name: "NVIDIA GeForce RTX 3060";
-    callback close(); callback minimize(); callback maximize();
-    callback edit-keybind(); callback view-details();
+
+    in-out property <bool> capturing-keybind: false;
+    in-out property <string> captured-keybind: "";
+
+    callback close();
+    callback minimize();
+    callback edit-keybind();
+    callback keybind-changed(string);
+    callback view-details();
     callback microphone-selected(string);
-    callback bilingual-toggled(bool); callback processing-toggled(bool);
+    callback processing-toggled(bool);
+
+    // Keyboard capture.
+    key-capture := FocusScope {
+        key-pressed(event) => {
+            if (!root.capturing-keybind) {
+                reject
+            } else if (
+                event.text == Key.Control
+                || event.text == Key.Shift
+                || event.text == Key.Alt
+                || event.text == Key.Meta
+            ) {
+                accept
+            } else {
+                let key = event.text.to-lowercase();
+
+                // Format required by GNOME's shortcut portal.
+                let shortcut =
+                    (event.modifiers.control ? "<Control>" : "")
+                    + (event.modifiers.shift ? "<Shift>" : "")
+                    + (event.modifiers.alt ? "<Alt>" : "")
+                    + (event.modifiers.meta ? "<Super>" : "")
+                    + key;
+
+                // Human-readable label for the settings UI.
+                let display =
+                    (event.modifiers.control ? "Ctrl + " : "")
+                    + (event.modifiers.shift ? "Shift + " : "")
+                    + (event.modifiers.alt ? "Alt + " : "")
+                    + (event.modifiers.meta ? "Super + " : "")
+                    + event.text.to-uppercase();
+
+                root.keybind = display;
+                root.captured-keybind = shortcut;
+                root.capturing-keybind = false;
+                root.keybind-changed(shortcut);
+
+                accept
+            }
+        }
+    }
 
     Rectangle {
-        border-radius: 32 * S.u; clip: true; background: #faf9ff;
-        border-width: 1px; border-color: #c5c6dc;
+        border-radius: 32 * S.u;
+        clip: true;
+        background: #faf9ff;
+        border-width: 1px;
+        border-color: #c5c6dc;
+
+        WindowMoveArea {
+            x: 308 * S.u;
+            y: 0;
+            width: 1066 * S.u;
+            height: 155 * S.u;
+        }
 
         // SIDEBAR
         Rectangle {
-            x: 0; y: 0; width: 308 * S.u; height: 100%;
-            background: #f4f3fd; border-radius: 32 * S.u; clip: true;
+            x: 0;
+            y: 0;
+            width: 308 * S.u;
+            height: 100%;
+            background: #f4f3fd;
+            border-radius: 32 * S.u;
+            clip: true;
 
-            Image { source: @image-url("../assets/sidebar-art.png"); x: 2 * S.u; y: 720 * S.u; width: 305 * S.u; height: 167 * S.u; }
-
-            for d in [ { x: 27, c: #fa5f66 }, { x: 64, c: #fcc02e }, { x: 101, c: #2bc451 } ]: Rectangle {
-                x: d.x * S.u; y: 22 * S.u; width: 23 * S.u; height: self.width; border-radius: self.width / 2; background: d.c;
-                TouchArea { clicked => { if (d.x == 27) { root.close(); } else if (d.x == 64) { root.minimize(); } else { root.maximize(); } } }
+            Image {
+                source: @image-url("../assets/sidebar-art.png");
+                x: 2 * S.u;
+                y: 720 * S.u;
+                width: 305 * S.u;
+                height: 167 * S.u;
             }
-            Logo { x: 48 * S.u; y: 84 * S.u; }
-            T { text: "Skript"; s: 31; font-weight: 700; x: 151 * S.u; y: 94 * S.u; }
-            T { text: "v1.1.0"; s: 21; color: #424a70; x: 152 * S.u; y: 134 * S.u; }
+
+            for d in [
+                { x: 27, c: #fa5f66 },
+                { x: 64, c: #fcc02e }
+            ]: Rectangle {
+                x: d.x * S.u;
+                y: 22 * S.u;
+                width: 23 * S.u;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: d.c;
+
+                TouchArea {
+                    clicked => {
+                        if (d.x == 27) {
+                            root.close();
+                        } else {
+                            root.minimize();
+                        }
+                    }
+                }
+            }
+
+            Logo {
+                x: 48 * S.u;
+                y: 84 * S.u;
+            }
+
+            T {
+                text: "Skript";
+                s: 31;
+                font-weight: 700;
+                x: 151 * S.u;
+                y: 94 * S.u;
+            }
+
+            T {
+                text: "v1.1.0";
+                s: 21;
+                color: #424a70;
+                x: 152 * S.u;
+                y: 134 * S.u;
+            }
 
             for item[i] in [
                 { name: "General", d: "M3 11 L12 3 L21 11 M5 10 V21 H10 V15 H14 V21 H19 V10" },
@@ -96,78 +264,334 @@ export component SettingsWindow inherits Window {
                 { name: "About", d: "M2 12 A10 10 0 1 0 22 12 A10 10 0 1 0 2 12 M12 11 V17 M12 7 V8" },
             ]: Rectangle {
                 property <bool> on: root.selected-page == i;
-                x: 22 * S.u; y: (210 + i * 60) * S.u; width: 268 * S.u; height: 55 * S.u; border-radius: 12 * S.u;
+
+                x: 22 * S.u;
+                y: (210 + i * 60) * S.u;
+                width: 268 * S.u;
+                height: 55 * S.u;
+                border-radius: 12 * S.u;
                 background: on ? #4489f5 : ta.has-hover ? #e8e6f8 : transparent;
-                Icon { commands: item.d; c: on ? white : #27305a; x: 18 * S.u; y: 11 * S.u; }
-                T { text: item.name; s: 18.5; font-weight: 600; color: on ? white : #151a36; x: 63 * S.u; y: 0; height: parent.height; vertical-alignment: center; }
-                ta := TouchArea { mouse-cursor: pointer; clicked => { root.selected-page = i; } }
+
+                Icon {
+                    commands: item.d;
+                    c: on ? white : #27305a;
+                    x: 18 * S.u;
+                    y: 11 * S.u;
+                }
+
+                T {
+                    text: item.name;
+                    s: 18.5;
+                    font-weight: 600;
+                    color: on ? white : #151a36;
+                    x: 63 * S.u;
+                    y: 0;
+                    height: parent.height;
+                    vertical-alignment: center;
+                }
+
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.selected-page = i;
+                    }
+                }
             }
         }
 
         // HEADER
-        Image { source: @image-url("../assets/header-art.png"); x: 917 * S.u; y: 24 * S.u; width: 448 * S.u; height: 141 * S.u; }
-        Icon { commands: "M10 3 L12 10 L19 12 L12 14 L10 21 L8 14 L1 12 L8 10 Z M19 3 V7 M17 5 H21"; c: #2f9bf5; x: 337 * S.u; y: 66 * S.u; width: 36 * S.u; }
-        T { text: root.selected-page == 0 ? "General" : ["General", "Audio", "Transcription", "Model & Performance", "Appearance", "About"][root.selected-page]; s: 45; font-weight: 700; x: 388 * S.u; y: 50 * S.u; }
-        T { text: "Conf\u{200c}igure Skript, your local voice typing assistant."; s: 21; color: #323b60; x: 388 * S.u; y: 108 * S.u; }
+        Image {
+            source: @image-url("../assets/header-art.png");
+            x: 917 * S.u;
+            y: 24 * S.u;
+            width: 448 * S.u;
+            height: 141 * S.u;
+        }
+
+        Icon {
+            commands: "M10 3 L12 10 L19 12 L12 14 L10 21 L8 14 L1 12 L8 10 Z M19 3 V7 M17 5 H21";
+            c: #2f9bf5;
+            x: 337 * S.u;
+            y: 66 * S.u;
+            width: 36 * S.u;
+        }
+
+        T {
+            text: root.selected-page == 0 ? "General" : ["General", "Audio", "Transcription", "Model & Performance", "Appearance", "About"][root.selected-page];
+            s: 45;
+            font-weight: 700;
+            x: 388 * S.u;
+            y: 50 * S.u;
+        }
+
+        T {
+            text: "Configure Skript, your local voice typing assistant.";
+            s: 21;
+            color: #323b60;
+            x: 388 * S.u;
+            y: 108 * S.u;
+        }
 
         // GENERAL PAGE
         if root.selected-page == 0: Rectangle {
-            x: 0; y: 0;
+            x: 0;
+            y: 0;
 
-            // Hero
+            // HERO
             Card {
-                x: 339 * S.u; y: 166 * S.u; width: 1013 * S.u; height: 118 * S.u; border-color: #c3ccf5;
+                x: 339 * S.u;
+                y: 166 * S.u;
+                width: 1013 * S.u;
+                height: 118 * S.u;
+                border-color: #c3ccf5;
                 background: @linear-gradient(90deg, #f6f5ff 0%, #e8ecfd 100%);
-                Logo { x: 31 * S.u; y: 22 * S.u; width: 77 * S.u; }
-                T { text: "Skript v1.1.0"; s: 31; font-weight: 700; x: 132 * S.u; y: 26 * S.u; }
-                T { text: "Local · Private · Fast"; s: 21; color: #323b60; x: 132 * S.u; y: 66 * S.u; }
+
+                Logo {
+                    x: 31 * S.u;
+                    y: 22 * S.u;
+                    width: 77 * S.u;
+                }
+
+                T {
+                    text: "Skript v1.1.0";
+                    s: 31;
+                    font-weight: 700;
+                    x: 132 * S.u;
+                    y: 26 * S.u;
+                }
+
+                T {
+                    text: "Local · Private · Fast";
+                    s: 21;
+                    color: #323b60;
+                    x: 132 * S.u;
+                    y: 66 * S.u;
+                }
+
                 for h[i] in [4, 4, 5, 7, 9, 13, 18, 22, 28, 38, 56, 48, 34, 27, 22, 15, 9, 6, 5]: Rectangle {
-                    x: (469 + i * 17 - (i < 4 ? (4 - i) * 3 : 0)) * S.u; width: (h < 8 ? h : 8) * S.u; height: h * S.u;
-                    y: 62 * S.u - self.height / 2; border-radius: self.width / 2;
+                    x: (469 + i * 17 - (i < 4 ? (4 - i) * 3 : 0)) * S.u;
+                    width: (h < 8 ? h : 8) * S.u;
+                    height: h * S.u;
+                    y: 62 * S.u - self.height / 2;
+                    border-radius: self.width / 2;
                     background: i < 7 ? #4a9cf0 : i < 10 ? #537ff5 : #8f62f0;
                     opacity: i < 3 || i > 16 ? 0.45 : 1;
                 }
-                Badge { x: 855 * S.u; y: 35 * S.u; width: 130 * S.u; height: 50 * S.u; border-radius: 14 * S.u; label: "●  Ready"; }
+
+                Badge {
+                    x: 855 * S.u;
+                    y: 35 * S.u;
+                    width: 130 * S.u;
+                    height: 50 * S.u;
+                    border-radius: 14 * S.u;
+                    label: "●  Ready";
+                }
             }
 
-            // Quick setup
+            // QUICK SETUP
             Card {
-                x: 339 * S.u; y: 304 * S.u; width: 1013 * S.u; height: 238 * S.u;
-                Icon { commands: "M9 4 L11 11 L17 13 L11 15 L9 22 L7 15 L1 13 L7 11 Z M18 2 V8 M15 5 H21"; c: #2f8cf5; x: 20 * S.u; y: 15 * S.u; }
-                T { text: "Quick Setup"; s: 29; font-weight: 700; x: 68 * S.u; y: 11 * S.u; }
-                T { text: "The essentials to get started."; s: 18; color: #323b60; x: 68 * S.u; y: 47 * S.u; }
+                x: 339 * S.u;
+                y: 304 * S.u;
+                width: 1013 * S.u;
+                height: 238 * S.u;
+
+                Icon {
+                    commands: "M9 4 L11 11 L17 13 L11 15 L9 22 L7 15 L1 13 L7 11 Z M18 2 V8 M15 5 H21";
+                    c: #2f8cf5;
+                    x: 20 * S.u;
+                    y: 15 * S.u;
+                }
+
+                T {
+                    text: "Quick Setup";
+                    s: 29;
+                    font-weight: 700;
+                    x: 68 * S.u;
+                    y: 11 * S.u;
+                }
+
+                T {
+                    text: "The essentials to get started.";
+                    s: 18;
+                    color: #323b60;
+                    x: 68 * S.u;
+                    y: 47 * S.u;
+                }
+
                 Card {
-                    x: 19 * S.u; y: 80 * S.u; width: 977 * S.u; height: 147 * S.u; border-radius: 16 * S.u;
-                    Bubble { x: 19 * S.u; y: 8 * S.u; d: "M2 6 H22 V18 H2 Z M6 10 H7 M11 10 H13 M17 10 H18 M7 14 H17"; }
-                    T { text: "Push-to-talk Keybind"; s: 23; font-weight: 700; x: 113 * S.u; y: 10 * S.u; }
-                    T { text: "Hold to record, release to transcribe"; s: 18; color: #323b60; x: 113 * S.u; y: 40 * S.u; }
-                    Card {
-                        x: 764 * S.u; y: 12 * S.u; width: 142 * S.u; height: 46 * S.u; border-radius: 12 * S.u; background: #edf1ff; border-color: #8fb0f8;
-                        T { text: root.keybind; s: 21; font-weight: 600; color: #1d3fc0; x: 0; y: 0; width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; }
+                    x: 19 * S.u;
+                    y: 80 * S.u;
+                    width: 977 * S.u;
+                    height: 147 * S.u;
+                    border-radius: 16 * S.u;
+
+                    Bubble {
+                        x: 19 * S.u;
+                        y: 8 * S.u;
+                        d: "M2 6 H22 V18 H2 Z M6 10 H7 M11 10 H13 M17 10 H18 M7 14 H17";
                     }
-                    Card {
-                        x: 918 * S.u; y: 12 * S.u; width: 48 * S.u; height: 46 * S.u; border-radius: 12 * S.u;
-                        Icon { commands: "M4 20 L5 15 L16 4 L20 8 L9 19 Z M14 6 L18 10"; x: 8 * S.u; y: 7 * S.u; width: 32 * S.u; }
-                        TouchArea { mouse-cursor: pointer; clicked => { root.edit-keybind(); } }
+
+                    T {
+                        text: "Push-to-talk Keybind";
+                        s: 23;
+                        font-weight: 700;
+                        x: 113 * S.u;
+                        y: 10 * S.u;
                     }
-                    Rectangle { x: 19 * S.u; y: 72 * S.u; width: 945 * S.u; height: 1px; background: #dcdbec; }
-                    Bubble { x: 19 * S.u; y: 82 * S.u; d: "M9 6 A3 3 0 0 1 15 6 V11 A3 3 0 0 1 9 11 Z M5 11 A7 7 0 0 0 19 11 M12 18 V22 M8 22 H16"; }
-                    T { text: "Microphone"; s: 23; font-weight: 700; x: 113 * S.u; y: 83 * S.u; }
-                    T { text: "Select your input device"; s: 18; color: #323b60; x: 113 * S.u; y: 113 * S.u; }
-                    mic := Card {
-                        x: 612 * S.u; y: 86 * S.u; width: 354 * S.u; height: 46 * S.u; border-radius: 12 * S.u;
-                        T { text: root.microphone; s: 20; font-weight: 600; x: 19 * S.u; y: 0; width: 290 * S.u; height: parent.height; vertical-alignment: center; overflow: elide; }
-                        Icon { commands: "M5 9 L12 16 L19 9"; x: 310 * S.u; y: 8 * S.u; width: 30 * S.u; }
-                        TouchArea { mouse-cursor: pointer; clicked => { menu.show(); } }
+
+                    T {
+                        text: "Hold to record, release to transcribe";
+                        s: 18;
+                        color: #323b60;
+                        x: 113 * S.u;
+                        y: 40 * S.u;
+                    }
+
+                    Card {
+                        x: 764 * S.u;
+                        y: 12 * S.u;
+                        width: 142 * S.u;
+                        height: 46 * S.u;
+                        border-radius: 12 * S.u;
+                        background: #edf1ff;
+                        border-color: #8fb0f8;
+
+                        T {
+                            text: root.capturing-keybind ? "Press keys..." : root.keybind;
+                            s: 19;
+                            font-weight: 600;
+                            color: #1d3fc0;
+                            x: 0;
+                            y: 0;
+                            width: 100%;
+                            height: 100%;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Card {
+                        x: 918 * S.u;
+                        y: 12 * S.u;
+                        width: 48 * S.u;
+                        height: 46 * S.u;
+                        border-radius: 12 * S.u;
+
+                        Icon {
+                            commands: "M4 20 L5 15 L16 4 L20 8 L9 19 Z M14 6 L18 10";
+                            x: 8 * S.u;
+                            y: 7 * S.u;
+                            width: 32 * S.u;
+                        }
+
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.capturing-keybind = true;
+                                root.captured-keybind = "";
+                                root.edit-keybind();
+                                key-capture.focus();
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        x: 19 * S.u;
+                        y: 72 * S.u;
+                        width: 945 * S.u;
+                        height: 1px;
+                        background: #dcdbec;
+                    }
+
+                    Bubble {
+                        x: 19 * S.u;
+                        y: 82 * S.u;
+                        d: "M9 6 A3 3 0 0 1 15 6 V11 A3 3 0 0 1 9 11 Z M5 11 A7 7 0 0 0 19 11 M12 18 V22 M8 22 H16";
+                    }
+
+                    T {
+                        text: "Microphone";
+                        s: 23;
+                        font-weight: 700;
+                        x: 113 * S.u;
+                        y: 83 * S.u;
+                    }
+
+                    T {
+                        text: "Select your input device";
+                        s: 18;
+                        color: #323b60;
+                        x: 113 * S.u;
+                        y: 113 * S.u;
+                    }
+
+                    Card {
+                        x: 612 * S.u;
+                        y: 86 * S.u;
+                        width: 354 * S.u;
+                        height: 46 * S.u;
+                        border-radius: 12 * S.u;
+
+                        T {
+                            text: root.microphone;
+                            s: 20;
+                            font-weight: 600;
+                            x: 19 * S.u;
+                            y: 0;
+                            width: 290 * S.u;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Icon {
+                            commands: "M5 9 L12 16 L19 9";
+                            x: 310 * S.u;
+                            y: 8 * S.u;
+                            width: 30 * S.u;
+                        }
+
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                menu.show();
+                            }
+                        }
+
                         menu := PopupWindow {
-                            x: 0; y: parent.height + 4px; width: parent.width; height: root.microphones.length * 46 * S.u;
+                            x: 0;
+                            y: parent.height + 4px;
+                            width: parent.width;
+                            height: root.microphones.length * 46 * S.u;
+
                             Rectangle {
-                                background: white; border-width: 1px; border-color: #dddcef; border-radius: 12 * S.u;
+                                background: white;
+                                border-width: 1px;
+                                border-color: #dddcef;
+                                border-radius: 12 * S.u;
+
                                 for m[i] in root.microphones: Rectangle {
-                                    x: 0; y: i * 46 * S.u; width: 100%; height: 46 * S.u;
+                                    x: 0;
+                                    y: i * 46 * S.u;
+                                    width: 100%;
+                                    height: 46 * S.u;
                                     background: opt.has-hover ? #edf1ff : transparent;
-                                    T { text: m; s: 20; x: 19 * S.u; y: 0; height: parent.height; vertical-alignment: center; }
-                                    opt := TouchArea { clicked => { root.microphone = m; root.microphone-selected(m); } }
+
+                                    T {
+                                        text: m;
+                                        s: 20;
+                                        x: 19 * S.u;
+                                        y: 0;
+                                        height: parent.height;
+                                        vertical-alignment: center;
+                                    }
+
+                                    opt := TouchArea {
+                                        clicked => {
+                                            root.microphone = m;
+                                            root.microphone-selected(m);
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -175,51 +599,295 @@ export component SettingsWindow inherits Window {
                 }
             }
 
-            // Mode and processing
+            // PROCESSING
             Card {
-                x: 339 * S.u; y: 558 * S.u; width: 494 * S.u; height: 86 * S.u;
-                Bubble { x: 13 * S.u; y: 16 * S.u; d: "M2 5 H13 M7.5 2 V5 M11 5 C10 10 6 13 3 14 M5 8 C7 11 9 13 11 14 M12 22 L17 11 L22 22 M14 18 H20"; }
-                T { text: "Transcription Mode"; s: 23; font-weight: 700; x: 97 * S.u; y: 15 * S.u; }
-                T { text: "English + Hinglish (Roman)"; s: 18; color: #323b60; x: 97 * S.u; y: 47 * S.u; }
-                Toggle { x: 407 * S.u; y: 25 * S.u; checked <=> root.bilingual; toggled(v) => { root.bilingual-toggled(v); } }
-            }
-            Card {
-                x: 850 * S.u; y: 558 * S.u; width: 502 * S.u; height: 86 * S.u;
-                Bubble { x: 12 * S.u; y: 16 * S.u; d: "M10 5 L12 11 L18 13 L12 15 L10 21 L8 15 L2 13 L8 11 Z M18 2 L19 5 L22 6 L19 7 L18 10 L17 7 L14 6 L17 5 Z"; }
-                T { text: "Processing"; s: 23; font-weight: 700; x: 97 * S.u; y: 15 * S.u; }
-                T { text: "AI cleanup and formatting"; s: 18; color: #323b60; x: 97 * S.u; y: 47 * S.u; }
-                Toggle { x: 415 * S.u; y: 25 * S.u; checked <=> root.processing; toggled(v) => { root.processing-toggled(v); } }
+                x: 339 * S.u;
+                y: 558 * S.u;
+                width: 1013 * S.u;
+                height: 86 * S.u;
+
+                Bubble {
+                    x: 12 * S.u;
+                    y: 16 * S.u;
+                    d: "M10 5 L12 11 L18 13 L12 15 L10 21 L8 15 L2 13 L8 11 Z M18 2 L19 5 L22 6 L19 7 L18 10 L17 7 L14 6 L17 5 Z";
+                }
+
+                T {
+                    text: "Processing";
+                    s: 23;
+                    font-weight: 700;
+                    x: 97 * S.u;
+                    y: 15 * S.u;
+                }
+
+                T {
+                    text: "AI cleanup and formatting";
+                    s: 18;
+                    color: #323b60;
+                    x: 97 * S.u;
+                    y: 47 * S.u;
+                }
+
+                Toggle {
+                    x: 926 * S.u;
+                    y: 25 * S.u;
+                    checked <=> root.processing;
+                    toggled(v) => {
+                        root.processing-toggled(v);
+                    }
+                }
             }
 
-            // System status
+            // SYSTEM STATUS
             Card {
-                x: 339 * S.u; y: 663 * S.u; width: 1013 * S.u; height: 189 * S.u;
-                Icon { commands: "M3 4 H21 V17 H3 Z M12 17 V21 M7 21 H17"; x: 24 * S.u; y: 15 * S.u; width: 38 * S.u; }
-                T { text: "System Status"; s: 29; font-weight: 700; x: 76 * S.u; y: 11 * S.u; }
-                T { text: "Model, hardware and performance at a glance."; s: 18; color: #323b60; x: 76 * S.u; y: 46 * S.u; }
-                Card {
-                    x: 823 * S.u; y: 18 * S.u; width: 171 * S.u; height: 43 * S.u; border-radius: 12 * S.u; background: #f1f0fd;
-                    T { text: "View Details  →"; s: 20; font-weight: 600; color: #1b2590; x: 0; y: 0; width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { mouse-cursor: pointer; clicked => { root.view-details(); } }
+                x: 339 * S.u;
+                y: 663 * S.u;
+                width: 1013 * S.u;
+                height: 189 * S.u;
+
+                Icon {
+                    commands: "M3 4 H21 V17 H3 Z M12 17 V21 M7 21 H17";
+                    x: 24 * S.u;
+                    y: 15 * S.u;
+                    width: 38 * S.u;
                 }
+
+                T {
+                    text: "System Status";
+                    s: 29;
+                    font-weight: 700;
+                    x: 76 * S.u;
+                    y: 11 * S.u;
+                }
+
+                T {
+                    text: "Model, hardware and performance at a glance.";
+                    s: 18;
+                    color: #323b60;
+                    x: 76 * S.u;
+                    y: 46 * S.u;
+                }
+
                 Card {
-                    x: 18 * S.u; y: 81 * S.u; width: 979 * S.u; height: 94 * S.u; border-radius: 16 * S.u;
-                    Bubble { x: 14 * S.u; y: 20 * S.u; d: "M2 6 H22 V18 H2 Z M6 18 V21 M18 18 V21 M9 15 V9 H14 V12 H9"; }
-                    T { text: "GPU"; s: 23; font-weight: 700; x: 95 * S.u; y: 17 * S.u; }
-                    Badge { x: 153 * S.u; y: 15 * S.u; width: 85 * S.u; label: "Active"; }
-                    T { text: root.gpu-name; s: 17; color: #323b60; x: 95 * S.u; y: 55 * S.u; }
-                    Rectangle { x: 334 * S.u; y: 18 * S.u; width: 1px; height: 57 * S.u; background: #dcdbec; }
-                    Bubble { x: 355 * S.u; y: 20 * S.u; d: "M6 6 H18 V18 H6 Z M9 2 V6 M15 2 V6 M9 18 V22 M15 18 V22 M2 9 H6 M2 15 H6 M18 9 H22 M18 15 H22"; }
-                    T { text: "Model"; s: 23; font-weight: 700; x: 435 * S.u; y: 17 * S.u; }
-                    Badge { x: 511 * S.u; y: 15 * S.u; width: 90 * S.u; label: "Loaded"; }
-                    T { text: "Bilingual (EN + HI)"; s: 17; color: #323b60; x: 435 * S.u; y: 55 * S.u; }
-                    Rectangle { x: 657 * S.u; y: 18 * S.u; width: 1px; height: 57 * S.u; background: #dcdbec; }
-                    Bubble { x: 682 * S.u; y: 20 * S.u; d: "M13 2 L5 14 H11 L10 22 L19 9 H13 Z"; }
-                    T { text: "Status"; s: 23; font-weight: 700; x: 761 * S.u; y: 17 * S.u; }
-                    Badge { x: 848 * S.u; y: 15 * S.u; width: 57 * S.u; label: "Idle"; background: #e4e2f5; fg: #323b60; }
-                    T { text: "Ready to record"; s: 17; color: #323b60; x: 761 * S.u; y: 55 * S.u; }
+                    x: 823 * S.u;
+                    y: 18 * S.u;
+                    width: 171 * S.u;
+                    height: 43 * S.u;
+                    border-radius: 12 * S.u;
+                    background: #f1f0fd;
+
+                    T {
+                        text: "View Details  →";
+                        s: 20;
+                        font-weight: 600;
+                        color: #1b2590;
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.view-details();
+                        }
+                    }
+                }
+
+                Card {
+                    x: 18 * S.u;
+                    y: 81 * S.u;
+                    width: 979 * S.u;
+                    height: 94 * S.u;
+                    border-radius: 16 * S.u;
+
+                    Bubble {
+                        x: 14 * S.u;
+                        y: 20 * S.u;
+                        d: "M2 6 H22 V18 H2 Z M6 18 V21 M18 18 V21 M9 15 V9 H14 V12 H9";
+                    }
+
+                    T {
+                        text: "GPU";
+                        s: 23;
+                        font-weight: 700;
+                        x: 95 * S.u;
+                        y: 17 * S.u;
+                    }
+
+                    Badge {
+                        x: 153 * S.u;
+                        y: 15 * S.u;
+                        width: 85 * S.u;
+                        label: "Active";
+                    }
+
+                    T {
+                        text: root.gpu-name;
+                        s: 17;
+                        color: #323b60;
+                        x: 95 * S.u;
+                        y: 55 * S.u;
+                    }
+
+                    Rectangle {
+                        x: 334 * S.u;
+                        y: 18 * S.u;
+                        width: 1px;
+                        height: 57 * S.u;
+                        background: #dcdbec;
+                    }
+
+                    Bubble {
+                        x: 355 * S.u;
+                        y: 20 * S.u;
+                        d: "M6 6 H18 V18 H6 Z M9 2 V6 M15 2 V6 M9 18 V22 M15 18 V22 M2 9 H6 M2 15 H6 M18 9 H22 M18 15 H22";
+                    }
+
+                    T {
+                        text: "Model";
+                        s: 23;
+                        font-weight: 700;
+                        x: 435 * S.u;
+                        y: 17 * S.u;
+                    }
+
+                    Badge {
+                        x: 511 * S.u;
+                        y: 15 * S.u;
+                        width: 90 * S.u;
+                        label: "Loaded";
+                    }
+
+                    T {
+                        text: "Bilingual (EN + HI)";
+                        s: 17;
+                        color: #323b60;
+                        x: 435 * S.u;
+                        y: 55 * S.u;
+                    }
+
+                    Rectangle {
+                        x: 657 * S.u;
+                        y: 18 * S.u;
+                        width: 1px;
+                        height: 57 * S.u;
+                        background: #dcdbec;
+                    }
+
+                    Bubble {
+                        x: 682 * S.u;
+                        y: 20 * S.u;
+                        d: "M13 2 L5 14 H11 L10 22 L19 9 H13 Z";
+                    }
+
+                    T {
+                        text: "Status";
+                        s: 23;
+                        font-weight: 700;
+                        x: 761 * S.u;
+                        y: 17 * S.u;
+                    }
+
+                    Badge {
+                        x: 848 * S.u;
+                        y: 15 * S.u;
+                        width: 57 * S.u;
+                        label: "Idle";
+                        background: #e4e2f5;
+                        fg: #323b60;
+                    }
+
+                    T {
+                        text: "Ready to record";
+                        s: 17;
+                        color: #323b60;
+                        x: 761 * S.u;
+                        y: 55 * S.u;
+                    }
+                }
+            }
+        }
+
+        // KEYBIND CAPTURE POPUP
+        if root.capturing-keybind: Rectangle {
+            x: 339 * S.u;
+            y: 304 * S.u;
+            width: 1013 * S.u;
+            height: 238 * S.u;
+            background: #faf9ff;
+            border-width: 1px;
+            border-color: #c5c6dc;
+            border-radius: 20 * S.u;
+
+            T {
+                text: "Change push-to-talk shortcut";
+                s: 30;
+                font-weight: 700;
+                x: 55 * S.u;
+                y: 40 * S.u;
+            }
+
+            T {
+                text: "Press the key combination you want to use.";
+                s: 20;
+                color: #424a70;
+                x: 55 * S.u;
+                y: 91 * S.u;
+            }
+
+            Card {
+                x: 55 * S.u;
+                y: 135 * S.u;
+                width: 560 * S.u;
+                height: 55 * S.u;
+                background: #edf1ff;
+                border-color: #8fb0f8;
+
+                T {
+                    text: root.captured-keybind == "" ? "Waiting for shortcut..." : root.captured-keybind;
+                    s: 21;
+                    font-weight: 600;
+                    color: #1d3fc0;
+                    x: 0;
+                    y: 0;
+                    width: 100%;
+                    height: 100%;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Card {
+                x: 670 * S.u;
+                y: 135 * S.u;
+                width: 180 * S.u;
+                height: 55 * S.u;
+
+                T {
+                    text: "Cancel";
+                    s: 20;
+                    font-weight: 600;
+                    x: 0;
+                    y: 0;
+                    width: 100%;
+                    height: 100%;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.capturing-keybind = false;
+                        root.captured-keybind = "";
+                    }
                 }
             }
         }
     }
 }
+
