@@ -152,6 +152,18 @@ export component SettingsWindow inherits Window {
     callback microphone-selected(string);
     callback processing-toggled(bool);
 
+    // A short first-frame delay lets the window fade into view.
+    private property <bool> launch-ready: false;
+
+    launch-timer := Timer {
+        interval: 1ms;
+        running: true;
+        triggered => {
+            root.launch-ready = true;
+            self.running = false;
+        }
+    }
+
     // KEYBOARD CAPTURE
     key-capture := FocusScope {
         key-pressed(event) => {
@@ -195,6 +207,17 @@ export component SettingsWindow inherits Window {
         border-radius: 32 * S.u;
         clip: true;
         background: #faf9ff;
+        opacity: root.launch-ready ? 1 : 0;
+        y: root.launch-ready ? 0px : 7 * S.u;
+
+        animate opacity {
+            duration: 280ms;
+            easing: ease-out;
+        }
+        animate y {
+            duration: 280ms;
+            easing: ease-out;
+        }
         border-width: 1px;
         border-color: #c5c6dc;
 
@@ -428,7 +451,7 @@ export component SettingsWindow inherits Window {
                 for h[i] in [4, 4, 5, 7, 9, 13, 18, 22, 28, 38, 56, 48, 34, 27, 22, 15, 9, 6, 5]: Rectangle {
                     x: (469 + i * 17 - (i < 4 ? (4 - i) * 3 : 0)) * S.u;
                     width: (h < 8 ? h : 8) * S.u;
-                    height: h * S.u;
+                    height: h * S.u * (0.72 + 0.28 * abs(sin(animation-tick() / 2.8s * 360deg + i * 19deg)));
                     y: 62 * S.u - self.height / 2;
                     border-radius: self.width / 2;
                     background: i < 7 ? #4a9cf0 : i < 10 ? #537ff5 : #8f62f0;
@@ -875,9 +898,19 @@ export component SettingsWindow inherits Window {
         }
 
         // KEYBIND CAPTURE POPUP
-        if root.capturing-keybind: Rectangle {
+        Rectangle {
+            visible: true;
+            opacity: root.capturing-keybind ? 1 : 0;
             x: 339 * S.u;
-            y: 304 * S.u;
+            y: (root.capturing-keybind ? 304 : 312) * S.u;
+            animate opacity {
+                duration: 190ms;
+                easing: ease-out;
+            }
+            animate y {
+                duration: 190ms;
+                easing: ease-out;
+            }
             width: 1013 * S.u;
             height: 238 * S.u;
             background: #faf9ff;
@@ -942,6 +975,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 TouchArea {
+                    enabled: root.capturing-keybind;
                     mouse-cursor: pointer;
 
                     clicked => {
@@ -953,9 +987,19 @@ export component SettingsWindow inherits Window {
         }
 
         // SYSTEM DETAILS POPUP
-        if root.show-system-details: Rectangle {
+        Rectangle {
+            visible: true;
+            opacity: root.show-system-details ? 1 : 0;
             x: 339 * S.u;
-            y: 190 * S.u;
+            y: (root.show-system-details ? 190 : 198) * S.u;
+            animate opacity {
+                duration: 210ms;
+                easing: ease-out;
+            }
+            animate y {
+                duration: 210ms;
+                easing: ease-out;
+            }
             width: 1013 * S.u;
             height: 510 * S.u;
             background: #faf9ff;
@@ -1078,6 +1122,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 TouchArea {
+                    enabled: root.show-system-details;
                     mouse-cursor: pointer;
                     clicked => {
                         root.show-system-details = false;
