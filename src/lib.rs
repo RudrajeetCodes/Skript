@@ -7,3 +7,4 @@ pub mod hotkey;
 pub mod injector;
 pub mod instance_lock;
 pub mod speech;
+pub mod system_info;

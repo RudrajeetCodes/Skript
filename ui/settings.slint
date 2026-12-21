@@ -85,6 +85,7 @@ component Toggle inherits Rectangle {
         background: white;
         y: 3 * S.u;
         x: root.checked ? 33 * S.u : 3 * S.u;
+
         animate x {
             duration: 140ms;
             easing: ease-out;
@@ -93,6 +94,7 @@ component Toggle inherits Rectangle {
 
     TouchArea {
         mouse-cursor: pointer;
+
         clicked => {
             root.checked = !root.checked;
             root.toggled(root.checked);
@@ -126,20 +128,31 @@ export component SettingsWindow inherits Window {
     in-out property <[string]> microphones: ["Default Microphone"];
     in-out property <string> microphone: "Default Microphone";
     in-out property <bool> processing: true;
-    in property <string> gpu-name: "NVIDIA GeForce RTX 3060";
 
+    in property <string> gpu-name: "Detecting GPU...";
+    in property <string> cpu-name: "Detecting CPU...";
+    in property <string> cpu-cores: "Unknown";
+    in property <string> memory-total: "Unknown";
+    in property <string> memory-available: "Unknown";
+    in property <string> gpu-vram: "Unknown";
+    in property <string> integrated-gpu: "Unknown";
+    in property <string> os-name: "Unknown";
+    in property <string> kernel-version: "Unknown";
+
+    in-out property <bool> show-system-details: false;
     in-out property <bool> capturing-keybind: false;
     in-out property <string> captured-keybind: "";
 
-    callback close();
+    callback request-close();
     callback minimize();
+    callback quit();
     callback edit-keybind();
     callback keybind-changed(string);
     callback view-details();
     callback microphone-selected(string);
     callback processing-toggled(bool);
 
-    // Keyboard capture.
+    // KEYBOARD CAPTURE
     key-capture := FocusScope {
         key-pressed(event) => {
             if (!root.capturing-keybind) {
@@ -154,7 +167,6 @@ export component SettingsWindow inherits Window {
             } else {
                 let key = event.text.to-lowercase();
 
-                // Format required by GNOME's shortcut portal.
                 let shortcut =
                     (event.modifiers.control ? "<Control>" : "")
                     + (event.modifiers.shift ? "<Shift>" : "")
@@ -162,7 +174,6 @@ export component SettingsWindow inherits Window {
                     + (event.modifiers.meta ? "<Super>" : "")
                     + key;
 
-                // Human-readable label for the settings UI.
                 let display =
                     (event.modifiers.control ? "Ctrl + " : "")
                     + (event.modifiers.shift ? "Shift + " : "")
@@ -226,7 +237,7 @@ export component SettingsWindow inherits Window {
                 TouchArea {
                     clicked => {
                         if (d.x == 27) {
-                            root.close();
+                            root.request-close();
                         } else {
                             root.minimize();
                         }
@@ -292,8 +303,54 @@ export component SettingsWindow inherits Window {
 
                 ta := TouchArea {
                     mouse-cursor: pointer;
+
                     clicked => {
                         root.selected-page = i;
+                    }
+                }
+            }
+
+            // QUIT SEPARATOR
+            Rectangle {
+                x: 40 * S.u;
+                y: 580 * S.u;
+                width: 228 * S.u;
+                height: 1px;
+                background: #dedced;
+            }
+
+            // QUIT SKRIPT
+            Rectangle {
+                x: 22 * S.u;
+                y: 600 * S.u;
+                width: 268 * S.u;
+                height: 55 * S.u;
+                border-radius: 12 * S.u;
+                background: quit-area.has-hover ? #f0eefa : transparent;
+
+                T {
+                    text: "Quit Skript";
+                    s: 18;
+                    font-weight: 600;
+                    color: #b85c67;
+                    x: 63 * S.u;
+                    y: 0;
+                    height: parent.height;
+                    vertical-alignment: center;
+                }
+
+                Icon {
+                    commands: "M10 3 H14 M12 3 V13 M6 6 A9 9 0 1 0 18 6";
+                    c: #b85c67;
+                    x: 18 * S.u;
+                    y: 11 * S.u;
+                }
+
+                quit-area := TouchArea {
+                    mouse-cursor: pointer;
+
+                    clicked => {
+                        root.quit();
                     }
                 }
             }
@@ -486,6 +543,7 @@ export component SettingsWindow inherits Window {
 
                         TouchArea {
                             mouse-cursor: pointer;
+
                             clicked => {
                                 root.capturing-keybind = true;
                                 root.captured-keybind = "";
@@ -553,6 +611,7 @@ export component SettingsWindow inherits Window {
 
                         TouchArea {
                             mouse-cursor: pointer;
+
                             clicked => {
                                 menu.show();
                             }
@@ -632,6 +691,7 @@ export component SettingsWindow inherits Window {
                     x: 926 * S.u;
                     y: 25 * S.u;
                     checked <=> root.processing;
+
                     toggled(v) => {
                         root.processing-toggled(v);
                     }
@@ -691,7 +751,9 @@ export component SettingsWindow inherits Window {
 
                     TouchArea {
                         mouse-cursor: pointer;
+
                         clicked => {
+                            root.show-system-details = true;
                             root.view-details();
                         }
                     }
@@ -881,6 +943,7 @@ export component SettingsWindow inherits Window {
 
                 TouchArea {
                     mouse-cursor: pointer;
+
                     clicked => {
                         root.capturing-keybind = false;
                         root.captured-keybind = "";
@@ -888,6 +951,139 @@ export component SettingsWindow inherits Window {
                 }
             }
         }
+
+        // SYSTEM DETAILS POPUP
+        if root.show-system-details: Rectangle {
+            x: 339 * S.u;
+            y: 190 * S.u;
+            width: 1013 * S.u;
+            height: 510 * S.u;
+            background: #faf9ff;
+            border-width: 1px;
+            border-color: #c5c6dc;
+            border-radius: 20 * S.u;
+
+            T {
+                text: "System Information";
+                s: 34;
+                font-weight: 700;
+                x: 35 * S.u;
+                y: 28 * S.u;
+            }
+
+            T {
+                text: "Hardware and operating system details";
+                s: 19;
+                color: #596080;
+                x: 35 * S.u;
+                y: 78 * S.u;
+            }
+
+            T {
+                text: "PROCESSOR";
+                s: 16;
+                font-weight: 700;
+                color: #777b98;
+                x: 35 * S.u;
+                y: 135 * S.u;
+            }
+
+            T {
+                text: root.cpu-name;
+                s: 21;
+                x: 35 * S.u;
+                y: 164 * S.u;
+            }
+
+            T {
+                text: root.cpu-cores + " logical cores";
+                s: 17;
+                color: #596080;
+                x: 35 * S.u;
+                y: 197 * S.u;
+            }
+
+            T {
+                text: "MEMORY";
+                s: 16;
+                font-weight: 700;
+                color: #777b98;
+                x: 35 * S.u;
+                y: 245 * S.u;
+            }
+
+            T {
+                text: root.memory-total + " total  ·  " + root.memory-available + " available";
+                s: 20;
+                x: 35 * S.u;
+                y: 274 * S.u;
+            }
+
+            T {
+                text: "GRAPHICS";
+                s: 16;
+                font-weight: 700;
+                color: #777b98;
+                x: 35 * S.u;
+                y: 322 * S.u;
+            }
+
+            T {
+                text: root.gpu-name + "  ·  " + root.gpu-vram;
+                s: 19;
+                x: 35 * S.u;
+                y: 351 * S.u;
+            }
+
+            T {
+                text: root.integrated-gpu;
+                s: 17;
+                color: #596080;
+                x: 35 * S.u;
+                y: 382 * S.u;
+            }
+
+            T {
+                text: "OPERATING SYSTEM";
+                s: 16;
+                font-weight: 700;
+                color: #777b98;
+                x: 35 * S.u;
+                y: 422 * S.u;
+            }
+
+            T {
+                text: root.os-name + "  ·  " + root.kernel-version;
+                s: 18;
+                x: 35 * S.u;
+                y: 451 * S.u;
+            }
+
+            Card {
+                x: 810 * S.u;
+                y: 28 * S.u;
+                width: 165 * S.u;
+                height: 48 * S.u;
+
+                T {
+                    text: "Close";
+                    s: 20;
+                    font-weight: 600;
+                    x: 0;
+                    y: 0;
+                    width: 100%;
+                    height: 100%;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.show-system-details = false;
+                    }
+                }
+            }
+        }
     }
 }
-
