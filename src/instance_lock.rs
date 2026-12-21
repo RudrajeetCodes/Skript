@@ -2,8 +2,11 @@ use fs2::FileExt;
 use std::{
     env,
     fs::{File, OpenOptions},
-    io,
+    io::{self, Write},
+    os::unix::net::UnixStream,
     path::PathBuf,
+    thread,
+    time::Duration,
 };
 
 pub struct InstanceLock {
@@ -11,10 +14,19 @@ pub struct InstanceLock {
 }
 
 impl InstanceLock {
-    pub fn acquire() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let runtime_dir = env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
+    fn runtime_dir() -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(PathBuf::from(
+            env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?,
+        ))
+    }
 
-        let lock_path = PathBuf::from(runtime_dir).join("skript.lock");
+    pub fn control_socket_path() -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self::runtime_dir()?.join("skript-control.sock"))
+    }
+
+    pub fn acquire() -> Result<Option<Self>, Box<dyn std::error::Error + Send + Sync>> {
+        let runtime_dir = Self::runtime_dir()?;
+        let lock_path = runtime_dir.join("skript.lock");
 
         let file = OpenOptions::new()
             .read(true)
@@ -26,11 +38,34 @@ impl InstanceLock {
         match file.try_lock_exclusive() {
             Ok(()) => {
                 println!("[Skript] Instance lock acquired.");
-                Ok(Self { _file: file })
+                Ok(Some(Self { _file: file }))
             }
+
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                Err("Skript is already running.".into())
+                println!("[Skript] Existing instance detected. Opening Settings...");
+
+                let socket_path = Self::control_socket_path()?;
+                let mut connected = false;
+
+                // Allow the existing instance time to become ready.
+                for _ in 0..20 {
+                    if let Ok(mut stream) = UnixStream::connect(&socket_path) {
+                        stream.write_all(b"SHOW_SETTINGS\n")?;
+                        connected = true;
+                        break;
+                    }
+
+                    thread::sleep(Duration::from_millis(50));
+                }
+
+                if connected {
+                    println!("[Skript] Settings activation sent.");
+                    Ok(None)
+                } else {
+                    Err("Skript is already running, but its control socket is unavailable.".into())
+                }
             }
+
             Err(error) => Err(error.into()),
         }
     }
