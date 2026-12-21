@@ -1,4 +1,3 @@
-
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -14,10 +13,7 @@ const DEFAULT_KEYBIND: &str = "<Control><Shift>l";
 fn config_path() -> PathBuf {
     let base_dir = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("HOME")
-                .map(|home| PathBuf::from(home).join(".config"))
-        })
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .unwrap_or_else(|| PathBuf::from("."));
 
     base_dir.join(APP_DIR).join(CONFIG_FILE)
@@ -33,9 +29,7 @@ fn load_config() -> Value {
 fn save_config(config: &Value) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let path = config_path();
 
-    let parent = path
-        .parent()
-        .ok_or("Invalid configuration directory")?;
+    let parent = path.parent().ok_or("Invalid configuration directory")?;
 
     fs::create_dir_all(parent)?;
 
@@ -57,9 +51,7 @@ pub fn load_microphone() -> String {
         .to_string()
 }
 
-pub fn save_microphone(
-    name: &str,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub fn save_microphone(name: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut config = load_config();
     config["microphone"] = json!(name);
     save_config(&config)
@@ -74,9 +66,7 @@ pub fn load_keybind() -> String {
         .to_string()
 }
 
-pub fn save_keybind(
-    keybind: &str,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub fn save_keybind(keybind: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut config = load_config();
     config["keybind"] = json!(keybind);
     save_config(&config)

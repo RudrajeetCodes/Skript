@@ -1,4 +1,3 @@
-
 slint::include_modules!();
 
 use slint::{ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -34,7 +33,8 @@ pub fn run_settings(
     ui.set_os_name(SharedString::from(system_info.os_name));
     ui.set_kernel_version(SharedString::from(system_info.kernel_version));
 
-    // Load saved configuration.
+    // Load saved configuration. The portal's actual trigger description will
+    // replace this initial value once the backend finishes registering.
     let selected_microphone = crate::config::load_microphone();
     let selected_keybind = crate::config::load_keybind();
 
@@ -58,14 +58,20 @@ pub fn run_settings(
         }
     });
 
-    // Keybind configuration.
-    ui.on_keybind_changed(|keybind| {
-        if let Err(error) = crate::config::save_keybind(keybind.as_str()) {
-            eprintln!("[Skript] Could not save keybind: {error}");
-        } else {
-            println!("[Skript] Keybind saved: {keybind}");
+    // Save the shortcut captured by the Settings UI and ask the backend to
+    // register it with the desktop portal using a fresh shortcut ID.
+    let commands_for_keybind = commands.clone();
+    ui.on_keybind_changed(move |keybind| {
+        if commands_for_keybind
+            .send(BackendCommand::SetKeybind(keybind.to_string()))
+            .is_err()
+        {
+            eprintln!("[Skript] Could not update keybind: backend unavailable");
         }
     });
+
+    // The edit callback only opens the in-app key capture popup.
+    ui.on_edit_keybind(|| {});
 
     // Close settings window.
     let weak = ui.as_weak();
@@ -103,6 +109,11 @@ pub fn run_settings(
                 UiEvent::ShowSettings => {
                     if let Some(ui) = weak.upgrade() {
                         let _ = ui.window().show();
+                    }
+                }
+                UiEvent::KeybindChanged(keybind) => {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_keybind(SharedString::from(keybind));
                     }
                 }
             }

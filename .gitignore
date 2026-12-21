@@ -10,3 +10,8 @@ __pycache__/
 *.py[cod]
 /models/
 /dist/
+# Local backup files
+/assets/header-art.png.backup
+/assets/sidebar-art.png.backup
+/ui/app.slint.backup
+/ui/settings.slint.backup

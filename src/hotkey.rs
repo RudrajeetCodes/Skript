@@ -1,19 +1,20 @@
-
 use std::env;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc::Sender, Arc};
 
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use ashpd::{register_host_app, AppID};
 use futures_util::StreamExt;
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use tokio::{
     io::AsyncWriteExt,
     net::UnixStream,
     process::Command,
-    sync::Mutex,
+    sync::{mpsc::UnboundedReceiver, Mutex},
     task::JoinHandle,
     time::{interval, sleep, Duration},
 };
@@ -21,10 +22,23 @@ use tokio::{
 use crate::audio::AudioRecorder;
 use crate::audio_processor::preprocess;
 
-const SHORTCUT_ID: &str = "skript-push-to-talk-v2";
+const SHORTCUT_ID_PREFIX: &str = "skript-push-to-talk";
+const SETTINGS_SHORTCUT_ID_PREFIX: &str = "skript-open-settings";
+const QUIT_SHORTCUT_ID_PREFIX: &str = "skript-quit";
+
 const EXTENSION_ID: &str = "skript-overlay@local";
 const APP_ID: &str = "io.github.rudrajeetcodes.skript";
 const DEFAULT_MICROPHONE: &str = "Default Microphone";
+
+pub enum BackendCommand {
+    Quit,
+    SetKeybind(String),
+}
+
+pub enum UiEvent {
+    ShowSettings,
+    KeybindChanged(String),
+}
 
 struct OverlayClient {
     socket_path: PathBuf,
@@ -33,8 +47,7 @@ struct OverlayClient {
 
 impl OverlayClient {
     async fn connect() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let runtime_dir =
-            env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
+        let runtime_dir = env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
 
         let socket_path = PathBuf::from(runtime_dir).join("skript-overlay.sock");
 
@@ -139,8 +152,7 @@ async fn ensure_overlay() -> Result<(), Box<dyn std::error::Error + Send + Sync>
         return Err("Could not enable Skript GNOME extension".into());
     }
 
-    let runtime_dir =
-        env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
+    let runtime_dir = env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
 
     let socket_path = PathBuf::from(runtime_dir).join("skript-overlay.sock");
 
@@ -157,10 +169,7 @@ async fn ensure_overlay() -> Result<(), Box<dyn std::error::Error + Send + Sync>
     Err("GNOME overlay socket did not become available".into())
 }
 
-fn start_waveform_sender(
-    level: Arc<AtomicU32>,
-    overlay: Arc<OverlayClient>,
-) -> JoinHandle<()> {
+fn start_waveform_sender(level: Arc<AtomicU32>, overlay: Arc<OverlayClient>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut ticker = interval(Duration::from_millis(50));
 
@@ -183,7 +192,17 @@ fn start_overlay_heartbeat(overlay: Arc<OverlayClient>) -> JoinHandle<()> {
     })
 }
 
-pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+fn shortcut_generation() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+}
+
+pub async fn run_with_commands(
+    mut commands: UnboundedReceiver<BackendCommand>,
+    ui_events: Sender<UiEvent>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let asr_worker = crate::asr::AsrWorker::start().await?;
 
     ensure_overlay().await?;
@@ -199,34 +218,68 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("[Skript] Initializing global shortcut portal...");
 
     let portal = GlobalShortcuts::new().await?;
-    let session = portal.create_session().await?;
+    // Use fresh shortcut IDs for each registration. GNOME can retain an old
+    // trigger for a previously used ID, even when a new preferred trigger is
+    // supplied. Keep fixed application shortcuts in their own session so
+    // changing push-to-talk never unregisters Settings or Quit.
+    let mut generation = shortcut_generation();
 
+    let control_session = portal.create_session().await?;
+    let settings_shortcut_id = format!("{SETTINGS_SHORTCUT_ID_PREFIX}-{generation}");
+    let quit_shortcut_id = format!("{QUIT_SHORTCUT_ID_PREFIX}-{generation}");
+    let control_shortcuts = [
+        NewShortcut::new(settings_shortcut_id.as_str(), "Open Skript Settings")
+            .preferred_trigger(Some("<Control><Shift>s")),
+        NewShortcut::new(quit_shortcut_id.as_str(), "Quit Skript")
+            .preferred_trigger(Some("<Control>q")),
+    ];
+    let control_request = portal
+        .bind_shortcuts(&control_session, &control_shortcuts, None)
+        .await?;
+    let control_response = control_request.response()?;
+
+    let mut ptt_session = portal.create_session().await?;
+    let mut push_to_talk_id = format!("{SHORTCUT_ID_PREFIX}-{generation}");
+    let keybind = crate::config::load_keybind();
+    println!("[Skript] Configured shortcut: {keybind}");
+    let ptt_shortcut = [
+        NewShortcut::new(push_to_talk_id.as_str(), "Hold to record with Skript")
+            .preferred_trigger(Some(keybind.as_str())),
+    ];
+    let ptt_request = portal.bind_shortcuts(&ptt_session, &ptt_shortcut, None).await?;
+    let ptt_response = ptt_request.response()?;
+
+    // These portal signal streams are session-independent and report events
+    // for all shortcuts registered by this application. Keep them alive while
+    // push-to-talk sessions are replaced.
     let mut activated = portal.receive_activated().await?;
     let mut deactivated = portal.receive_deactivated().await?;
+    let mut shortcuts_changed = portal.receive_shortcuts_changed().await?;
 
-    // Load shortcut from persistent configuration.
-    let keybind = crate::config::load_keybind();
-
-    println!("[Skript] Configured shortcut: {keybind}");
-
-    let shortcut =
-        NewShortcut::new(SHORTCUT_ID, "Hold to record with Skript")
-            .preferred_trigger(Some(keybind.as_str()));
-
-    let request = portal.bind_shortcuts(&session, &[shortcut], None).await?;
-    let response = request.response()?;
-
-    println!("[Skript] Shortcut registered.");
-
-    for shortcut in response.shortcuts() {
+    println!("[Skript] Shortcuts registered.");
+    for shortcut in control_response.shortcuts() {
         println!(
             "[Skript] {} → {}",
             shortcut.id(),
             shortcut.trigger_description()
         );
     }
+    for shortcut in ptt_response.shortcuts() {
+        println!(
+            "[Skript] {} → {}",
+            shortcut.id(),
+            shortcut.trigger_description()
+        );
+        if shortcut.id() == push_to_talk_id.as_str() {
+            let _ = ui_events.send(UiEvent::KeybindChanged(
+                shortcut.trigger_description().to_owned(),
+            ));
+        }
+    }
 
     println!("[Skript] Hold your shortcut to record. Release to transcribe.");
+    println!("[Skript] Ctrl + Shift + S opens Settings.");
+    println!("[Skript] Ctrl + Q quits Skript.");
 
     let heartbeat_task = start_overlay_heartbeat(Arc::clone(&overlay));
 
@@ -236,10 +289,106 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     loop {
         tokio::select! {
-            Some(event) = activated.next() => {
-                println!("[Skript] HOTKEY ACTIVATED");
+            Some(command) = commands.recv() => {
+                match command {
+                    BackendCommand::Quit => {
+                        println!("[Skript] Quit requested.");
+                        break;
+                    }
+                    BackendCommand::SetKeybind(new_keybind) => {
+                        if is_recording {
+                            eprintln!("[Skript] Cannot change the shortcut while recording.");
+                            continue;
+                        }
 
-                if event.shortcut_id() == SHORTCUT_ID && !is_recording {
+                        let new_keybind = new_keybind.trim().to_owned();
+                        if new_keybind.is_empty() {
+                            eprintln!("[Skript] Ignoring an empty shortcut.");
+                            continue;
+                        }
+
+                        generation = generation.wrapping_add(1);
+                        let new_push_to_talk_id =
+                            format!("{SHORTCUT_ID_PREFIX}-{generation}");
+
+                        println!("[Skript] Registering new push-to-talk shortcut: {new_keybind}");
+
+                        // Register the replacement in a dedicated fresh session.
+                        // The old PTT session remains active unless registration
+                        // succeeds, so a failed change does not lose the hotkey.
+                        let new_session = match portal.create_session().await {
+                            Ok(session) => session,
+                            Err(error) => {
+                                eprintln!("[Skript] Could not create shortcut session: {error}");
+                                continue;
+                            }
+                        };
+
+                        let new_shortcut = [
+                            NewShortcut::new(
+                                new_push_to_talk_id.as_str(),
+                                "Hold to record with Skript",
+                            )
+                            .preferred_trigger(Some(new_keybind.as_str())),
+                        ];
+
+                        let new_response = match portal
+                            .bind_shortcuts(&new_session, &new_shortcut, None)
+                            .await
+                        {
+                            Ok(request) => match request.response() {
+                                Ok(response) => response,
+                                Err(error) => {
+                                    eprintln!("[Skript] New shortcut registration failed: {error}");
+                                    continue;
+                                }
+                            },
+                            Err(error) => {
+                                eprintln!("[Skript] Could not bind new shortcut: {error}");
+                                continue;
+                            }
+                        };
+
+                        let actual_trigger = new_response
+                            .shortcuts()
+                            .iter()
+                            .find(|shortcut| shortcut.id() == new_push_to_talk_id.as_str())
+                            .map(|shortcut| shortcut.trigger_description().to_owned())
+                            .unwrap_or_else(|| "Unknown shortcut".to_owned());
+
+                        // Swap only the push-to-talk session. Settings and Quit
+                        // remain registered in their independent control session.
+                        ptt_session = new_session;
+                        push_to_talk_id = new_push_to_talk_id;
+
+                        if let Err(error) = crate::config::save_keybind(&new_keybind) {
+                            eprintln!("[Skript] Could not save keybind: {error}");
+                        } else {
+                            println!("[Skript] Keybind saved: {new_keybind}");
+                        }
+
+                        println!("[Skript] Active push-to-talk shortcut: {actual_trigger}");
+                        let _ = ui_events.send(UiEvent::KeybindChanged(actual_trigger));
+                    }
+                }
+            }
+
+            Some(event) = activated.next() => {
+                let shortcut_id = event.shortcut_id();
+
+                println!("[Skript] HOTKEY ACTIVATED: {shortcut_id}");
+
+                if shortcut_id == quit_shortcut_id.as_str() {
+                    println!("[Skript] Quit shortcut activated.");
+                    break;
+                }
+
+                if shortcut_id == settings_shortcut_id.as_str() {
+                    let _ = ui_events.send(UiEvent::ShowSettings);
+                    continue;
+                }
+
+                if shortcut_id == push_to_talk_id.as_str() && !is_recording {
                     let selected_microphone = crate::config::load_microphone();
 
                     let microphone = if selected_microphone == DEFAULT_MICROPHONE {
@@ -281,10 +430,20 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 }
             }
 
+            Some(event) = shortcuts_changed.next() => {
+                for shortcut in event.shortcuts() {
+                    if shortcut.id() == push_to_talk_id.as_str() {
+                        let description = shortcut.trigger_description().to_owned();
+                        println!("[Skript] Push-to-talk shortcut changed: {description}");
+                        let _ = ui_events.send(UiEvent::KeybindChanged(description));
+                    }
+                }
+            }
+
             Some(event) = deactivated.next() => {
                 println!("[Skript] HOTKEY DEACTIVATED");
 
-                if event.shortcut_id() == SHORTCUT_ID && is_recording {
+                if event.shortcut_id() == push_to_talk_id.as_str() && is_recording {
                     is_recording = false;
 
                     if let Some(task) = waveform_task.take() {
@@ -365,19 +524,20 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
 
             _ = tokio::signal::ctrl_c() => {
-                println!("\n[Skript] Shutting down...");
-
-                if let Some(task) = waveform_task.take() {
-                    task.abort();
-                }
-
-                if let Some(audio_recorder) = recorder.take() {
-                    let _ = audio_recorder.stop();
-                }
-
+                println!("\n[Skript] Ctrl+C received. Shutting down...");
                 break;
             }
         }
+    }
+
+    println!("[Skript] Cleaning up...");
+
+    if let Some(task) = waveform_task.take() {
+        task.abort();
+    }
+
+    if let Some(audio_recorder) = recorder.take() {
+        let _ = audio_recorder.stop();
     }
 
     heartbeat_task.abort();

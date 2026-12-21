@@ -1,4 +1,3 @@
-
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, SampleFormat, Stream, StreamConfig};
 
@@ -47,11 +46,7 @@ pub fn list_input_devices() -> Vec<String> {
     let host = cpal::default_host();
 
     host.input_devices()
-        .map(|devices| {
-            devices
-                .filter_map(|device| device.name().ok())
-                .collect()
-        })
+        .map(|devices| devices.filter_map(|device| device.name().ok()).collect())
         .unwrap_or_default()
 }
 
@@ -89,16 +84,17 @@ impl AudioRecorder {
         Self::start_with_device(None)
     }
 
-    pub fn start_with_device(
-        selected_device: Option<&str>,
-    ) -> Result<Self, Box<dyn Error>> {
+    pub fn start_with_device(selected_device: Option<&str>) -> Result<Self, Box<dyn Error>> {
         let host = cpal::default_host();
 
         let device: Device = match selected_device {
             Some(name) => host
                 .input_devices()?
                 .find(|device| {
-                    device.name().map(|device_name| device_name == name).unwrap_or(false)
+                    device
+                        .name()
+                        .map(|device_name| device_name == name)
+                        .unwrap_or(false)
                 })
                 .ok_or("Selected microphone not found")?,
 
@@ -130,11 +126,7 @@ impl AudioRecorder {
                 device.build_input_stream(
                     &config,
                     move |data: &[f32], _| {
-                        capture_samples(
-                            &samples_clone,
-                            &level_clone,
-                            data.iter().copied(),
-                        );
+                        capture_samples(&samples_clone, &level_clone, data.iter().copied());
                     },
                     error_callback,
                     None,
@@ -169,9 +161,8 @@ impl AudioRecorder {
                         capture_samples(
                             &samples_clone,
                             &level_clone,
-                            data.iter().map(|&s| {
-                                (s as f32 / u16::MAX as f32) * 2.0 - 1.0
-                            }),
+                            data.iter()
+                                .map(|&s| (s as f32 / u16::MAX as f32) * 2.0 - 1.0),
                         );
                     },
                     error_callback,
@@ -188,7 +179,9 @@ impl AudioRecorder {
 
         println!(
             "[Skript] Recording from '{}' ({} Hz, {} channel(s)).",
-            device.name().unwrap_or_else(|_| "Unknown device".to_string()),
+            device
+                .name()
+                .unwrap_or_else(|_| "Unknown device".to_string()),
             sample_rate,
             channels
         );

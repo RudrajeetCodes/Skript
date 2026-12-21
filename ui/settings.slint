@@ -71,18 +71,19 @@ component Badge inherits Rectangle {
 
 component Toggle inherits Rectangle {
     in-out property <bool> checked: true;
+    in property <bool> disabled: false;
     callback toggled(bool);
 
     width: 66 * S.u;
     height: 36 * S.u;
     border-radius: self.height / 2;
-    background: checked ? #3f86f5 : #c9c8da;
+    background: disabled ? #d8d8df : (checked ? #3f86f5 : #c9c8da);
 
     Rectangle {
         width: 30 * S.u;
         height: self.width;
         border-radius: self.width / 2;
-        background: white;
+        background: disabled ? #f4f4f6 : white;
         y: 3 * S.u;
         x: root.checked ? 33 * S.u : 3 * S.u;
 
@@ -93,7 +94,8 @@ component Toggle inherits Rectangle {
     }
 
     TouchArea {
-        mouse-cursor: pointer;
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? default : pointer;
 
         clicked => {
             root.checked = !root.checked;
@@ -127,7 +129,7 @@ export component SettingsWindow inherits Window {
     in-out property <string> keybind: "Ctrl + Shift + L";
     in-out property <[string]> microphones: ["Default Microphone"];
     in-out property <string> microphone: "Default Microphone";
-    in-out property <bool> processing: true;
+    in-out property <bool> processing: false;
 
     in property <string> gpu-name: "Detecting GPU...";
     in property <string> cpu-name: "Detecting CPU...";
@@ -703,7 +705,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 T {
-                    text: "AI cleanup and formatting";
+                    text: "AI cleanup and formatting · Coming soon";
                     s: 18;
                     color: #323b60;
                     x: 97 * S.u;
@@ -713,11 +715,8 @@ export component SettingsWindow inherits Window {
                 Toggle {
                     x: 926 * S.u;
                     y: 25 * S.u;
-                    checked <=> root.processing;
-
-                    toggled(v) => {
-                        root.processing-toggled(v);
-                    }
+                    checked: false;
+                    disabled: true;
                 }
             }
 
