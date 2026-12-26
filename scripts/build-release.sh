@@ -8,6 +8,9 @@ OUTPUT_DIR="${ROOT_DIR}/dist"
 PACKAGE_DIR="${STAGING_DIR}/${PACKAGE_NAME}"
 
 MODEL_DIR="${ROOT_DIR}/models/hinglish/ct2/int8"
+MODEL_REPO="abhishekgautamm/whisper-base-hinglish"
+MODEL_REVISION="c780320f133e2dffccaa95275716506ec3441e89"
+MODEL_SOURCE="https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/ct2/int8"
 EXTENSION_DIR="${ROOT_DIR}/packaging/gnome-extension/skript-overlay@local"
 
 log() {
@@ -33,6 +36,7 @@ command -v cargo >/dev/null || fail "Cargo is required."
 command -v tar >/dev/null || fail "tar is required."
 command -v sha256sum >/dev/null || fail "sha256sum is required."
 command -v grep >/dev/null || fail "grep is required."
+command -v curl >/dev/null || fail "curl is required to fetch the pinned model."
 
 [[ "$(uname -m)" == "x86_64" ]] ||
     fail "Only x86_64 builds are supported."
@@ -57,9 +61,25 @@ log "Validating project files..."
 [[ -f "${EXTENSION_DIR}/metadata.json" ]] ||
     fail "GNOME extension metadata missing."
 
+model_complete=1
 for file in "${required_model_files[@]}"; do
-    [[ -f "${MODEL_DIR}/${file}" ]] ||
-        fail "Required model file missing: ${file}"
+    [[ -s "${MODEL_DIR}/${file}" ]] || model_complete=0
+done
+
+if [[ "$model_complete" == 0 ]]; then
+    log "Fetching pinned CTranslate2 INT8 model (${MODEL_REPO}@${MODEL_REVISION})..."
+    mkdir -p "$MODEL_DIR"
+    for file in "${required_model_files[@]}"; do
+        [[ -s "${MODEL_DIR}/${file}" ]] && continue
+        curl -fL --retry 3 "${MODEL_SOURCE}/${file}" -o "${MODEL_DIR}/${file}.download"
+        [[ -s "${MODEL_DIR}/${file}.download" ]] || fail "Downloaded model file is empty: ${file}"
+        mv "${MODEL_DIR}/${file}.download" "${MODEL_DIR}/${file}"
+    done
+fi
+
+for file in "${required_model_files[@]}"; do
+    [[ -s "${MODEL_DIR}/${file}" ]] ||
+        fail "Required model file missing or empty: ${MODEL_DIR}/${file}. Provide the pinned CTranslate2 model files."
 done
 
 log "Building Rust application..."

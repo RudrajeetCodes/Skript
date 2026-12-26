@@ -402,7 +402,14 @@ pub async fn run_with_commands(
                         selected_microphone
                     );
 
-                    match AudioRecorder::start_with_device(microphone) {
+                    let recording = match AudioRecorder::start_with_device(microphone) {
+                        Err(error) if microphone.is_some() => {
+                            eprintln!("[Skript] Selected microphone unavailable ({error}); falling back to system default.");
+                            AudioRecorder::start_with_device(None)
+                        }
+                        result => result,
+                    };
+                    match recording {
                         Ok(audio_recorder) => {
                             let level = audio_recorder.level_handle();
 

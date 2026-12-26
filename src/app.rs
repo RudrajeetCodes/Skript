@@ -38,11 +38,11 @@ pub fn run_settings(
     let selected_microphone = crate::config::load_microphone();
     let selected_keybind = crate::config::load_keybind();
 
-    let mut microphones = vec![SharedString::from("Default Microphone")];
-
-    if selected_microphone != "Default Microphone" {
-        microphones.push(SharedString::from(selected_microphone.as_str()));
+    let mut microphone_names = crate::audio::input_device_names();
+    if !microphone_names.iter().any(|name| name == &selected_microphone) {
+        microphone_names.push(selected_microphone.clone());
     }
+    let microphones = microphone_names.into_iter().map(SharedString::from).collect::<Vec<_>>();
 
     ui.set_microphones(ModelRc::from(Rc::new(VecModel::from(microphones))));
 

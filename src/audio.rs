@@ -50,6 +50,55 @@ pub fn list_input_devices() -> Vec<String> {
         .unwrap_or_default()
 }
 
+pub fn input_device_names() -> Vec<String> {
+    // On Linux CPAL may use its ALSA host, which exposes ALSA plugin aliases
+    // such as `default`, `sysdefault` and `surround*` as if they were devices.
+    // Prefer PipeWire's user-facing source list when available; it contains
+    // actual capture sources and their readable descriptions.
+    #[cfg(target_os = "linux")]
+    if let Ok(output) = std::process::Command::new("pactl")
+        .args(["list", "sources"])
+        .output()
+    {
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let mut names = vec!["Default Microphone".to_owned()];
+            let mut current_name: Option<String> = None;
+            let mut description: Option<String> = None;
+            let flush = |name: &mut Option<String>, desc: &mut Option<String>, out: &mut Vec<String>| {
+                let Some(name_value) = name.take() else { return };
+                // Monitor sources are playback loopbacks, not microphones.
+                if name_value.ends_with(".monitor") { desc.take(); return; }
+                let label = desc.take().filter(|value| !value.trim().is_empty()).unwrap_or(name_value);
+                if !out.iter().any(|existing| existing == &label) { out.push(label); }
+            };
+            for line in text.lines() {
+                let trimmed = line.trim();
+                if let Some(value) = trimmed.strip_prefix("Name: ") {
+                    flush(&mut current_name, &mut description, &mut names);
+                    current_name = Some(value.to_owned());
+                } else if let Some(value) = trimmed.strip_prefix("Description: ") {
+                    description = Some(value.to_owned());
+                }
+            }
+            flush(&mut current_name, &mut description, &mut names);
+            if names.len() > 1 { return names; }
+        }
+    }
+
+    // Keep a conservative fallback for systems without pactl. Omit common
+    // ALSA routing aliases that do not identify a physical/user source.
+    let mut names = vec!["Default Microphone".to_owned()];
+    for name in list_input_devices() {
+        let alias = name == "default" || name == "sysdefault"
+            || name.starts_with("sysdefault:") || name.starts_with("front:")
+            || name.starts_with("surround") || name.starts_with("dmix:")
+            || name.starts_with("plughw:") || name.starts_with("hw:");
+        if !alias && !names.iter().any(|existing| existing == &name) { names.push(name); }
+    }
+    names
+}
+
 fn capture_samples(
     buffer: &Mutex<Vec<f32>>,
     level: &AtomicU32,

@@ -130,6 +130,16 @@ export component SettingsWindow inherits Window {
     in-out property <[string]> microphones: ["Default Microphone"];
     in-out property <string> microphone: "Default Microphone";
     in-out property <bool> processing: false;
+    in-out property <float> waveform-phase: 0;
+
+    waveform-timer := Timer {
+        interval: 50ms;
+        running: true;
+        triggered => {
+            root.waveform-phase = root.waveform-phase + 0.22;
+            if (root.waveform-phase > 6.28) { root.waveform-phase = 0; }
+        }
+    }
 
     in property <string> gpu-name: "Detecting GPU...";
     in property <string> cpu-name: "Detecting CPU...";
@@ -299,6 +309,7 @@ export component SettingsWindow inherits Window {
                 { name: "Appearance", d: "M3 4 H21 V17 H3 Z M12 17 V21 M7 21 H17" },
                 { name: "About", d: "M2 12 A10 10 0 1 0 22 12 A10 10 0 1 0 2 12 M12 11 V17 M12 7 V8" },
             ]: Rectangle {
+                visible: i == 0;
                 property <bool> on: root.selected-page == i;
 
                 x: 22 * S.u;
@@ -338,7 +349,7 @@ export component SettingsWindow inherits Window {
             // QUIT SEPARATOR
             Rectangle {
                 x: 40 * S.u;
-                y: 580 * S.u;
+                y: 310 * S.u;
                 width: 228 * S.u;
                 height: 1px;
                 background: #dedced;
@@ -347,7 +358,7 @@ export component SettingsWindow inherits Window {
             // QUIT SKRIPT
             Rectangle {
                 x: 22 * S.u;
-                y: 600 * S.u;
+                y: 330 * S.u;
                 width: 268 * S.u;
                 height: 55 * S.u;
                 border-radius: 12 * S.u;
@@ -952,6 +963,15 @@ export component SettingsWindow inherits Window {
                     height: 100%;
                     horizontal-alignment: center;
                     vertical-alignment: center;
+                }
+
+                for bar[i] in [0, 1, 2, 3, 4, 5, 6, 7]: Rectangle {
+                    x: (96 + i * 12) * S.u;
+                    y: 122 * S.u;
+                    width: 5 * S.u;
+                    height: (7 + 13 * abs(sin((root.waveform-phase + i * 0.65) * 1deg))) * S.u;
+                    border-radius: 3 * S.u;
+                    background: #6f82db;
                 }
             }
 

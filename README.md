@@ -28,10 +28,7 @@ Skript is a lightweight, privacy-first, offline voice-to-text utility for Linux.
 Open a terminal and run:
 
 ```bash
-curl -fL -o install.sh https://raw.githubusercontent.com/RudrajeetCodes/Skript/main/install.sh
-
-chmod +x install.sh
-./install.sh
+curl -fL -o install.sh https://raw.githubusercontent.com/RudrajeetCodes/Skript/main/install.sh && chmod +x install.sh && ./install.sh
 ```
 
 The installer automatically:
@@ -64,6 +61,7 @@ Skript processes speech locally on your machine.
 - No voice uploads.
 - No account required.
 - Audio stays on your machine.
+- English and Hinglish recognition currently use the bundled Hinglish model with English decoding; a separate English model is not bundled.
 
 Internet access is required for the initial installation. Once installed, speech recognition works offline.
 
@@ -89,4 +87,11 @@ Use the `uninstall.sh` script from the project repository:
 
 Skript is licensed under the MIT License. See `LICENSE`.
 
-The bundled speech recognition model has a separate license. See `MODEL-LICENSE.md`.
+The release pipeline downloads the pinned `ct2/int8` conversion of `abhishekgautamm/whisper-base-hinglish` from revision `c780320f133e2dffccaa95275716506ec3441e89` and includes it in the release archive. The worker requires `config.json`, `model.bin`, `tokenizer.json`, `vocabulary.json`, and `preprocessor_config.json` in `models/hinglish/ct2/int8`. See `MODEL-LICENSE.md` and its upstream model card for model and training data terms.
+
+## Troubleshooting
+
+- If `skript` is not found after installation, start a new terminal or run `~/.local/bin/skript`.
+- If the GNOME overlay is unavailable, run `gnome-extensions enable skript-overlay@local`, then log out and back in if GNOME requests it.
+- If text is not inserted, confirm `ydotool.service` is active and `wl-clipboard` is installed.
+- If the selected microphone was disconnected, Skript logs the issue and falls back to the system default input. Choose an available device in Settings.

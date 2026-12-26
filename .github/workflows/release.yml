@@ -1,0 +1,27 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev pkg-config curl
+      - name: Build release archive and checksum
+        run: ./scripts/build-release.sh
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/skript-linux-x86_64.tar.gz dist/skript-linux-x86_64.tar.gz.sha256 \
+            --title "Skript ${GITHUB_REF_NAME}" \
+            --notes "Linux x86_64 release. The offline INT8 model is bundled in the archive. See MODEL-LICENSE.md for model terms."
