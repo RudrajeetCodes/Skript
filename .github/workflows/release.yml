@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev pkg-config curl
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libfontconfig1-dev libfreetype6-dev pkg-config curl
       - name: Build release archive and checksum
         run: ./scripts/build-release.sh
       - name: Publish release assets
