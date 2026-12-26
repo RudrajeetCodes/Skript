@@ -129,7 +129,15 @@ else
 fi
 
 log "Installing system dependencies..."
-sudo dnf install -y ydotool wl-clipboard python3 python3-pip
+# Some Fedora installs have third-party repos that are unavailable or stale.
+# Refresh enabled repositories first and fail only if core dependencies cannot
+# be installed; a broken optional repo must not block Skript setup.
+if ! sudo dnf makecache --refresh; then
+    warn "Repository refresh reported errors; continuing with available metadata."
+fi
+if ! sudo dnf install -y --skip-unavailable ydotool wl-clipboard python3 python3-pip; then
+    die "Could not install required packages. Check Fedora repositories and retry."
+fi
 
 OVERRIDE="/etc/systemd/system/ydotool.service.d/override.conf"
 DROPIN="/etc/systemd/system/ydotool.service.d/skript.conf"
@@ -297,3 +305,7 @@ fi
 ACTIVE=0
 log "Installation successful."
 log "Launch with: ${BIN}/skript"
+case ":${PATH}:" in
+    *":${BIN}:"*) ;;
+    *) log "${BIN} is not on PATH; run '${BIN}/skript' or add 'export PATH=\"\$HOME/.local/bin:\$PATH\"' to your shell startup file." ;;
+esac

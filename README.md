@@ -46,6 +46,8 @@ The installer automatically:
 skript
 ```
 
+If your shell reports `skript: command not found`, run `~/.local/bin/skript` or add `export PATH="$HOME/.local/bin:$PATH"` to your shell startup file and open a new terminal. The installer prints this guidance when `~/.local/bin` is missing from PATH.
+
 ## Usage
 
 1. Press `Ctrl + Shift + L` to start recording.
