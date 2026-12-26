@@ -55,6 +55,8 @@ If your shell reports `skript: command not found`, run `~/.local/bin/skript` or 
 3. Press `Ctrl + Shift + L` again to stop recording.
 4. Your transcription is inserted into the active application.
 
+When online, Skript checks GitHub for a newer release at startup. If one is available, Settings offers to open the installer in a terminal; choosing Later dismisses the prompt. The check is skipped silently when GitHub cannot be reached.
+
 ## Privacy
 
 Skript processes speech locally on your machine.

@@ -73,6 +73,11 @@ pub fn run_settings(
     // The edit callback only opens the in-app key capture popup.
     ui.on_edit_keybind(|| {});
 
+    let commands_for_update = commands.clone();
+    ui.on_update_install(move || {
+        let _ = commands_for_update.send(BackendCommand::OpenUpdate);
+    });
+
     // Close settings window.
     let weak = ui.as_weak();
 
@@ -114,6 +119,12 @@ pub fn run_settings(
                 UiEvent::KeybindChanged(keybind) => {
                     if let Some(ui) = weak.upgrade() {
                         ui.set_keybind(SharedString::from(keybind));
+                    }
+                }
+                UiEvent::UpdateAvailable(version) => {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_update_version(SharedString::from(version));
+                        ui.set_show_update(true);
                     }
                 }
             }

@@ -130,6 +130,8 @@ export component SettingsWindow inherits Window {
     in-out property <[string]> microphones: ["Default Microphone"];
     in-out property <string> microphone: "Default Microphone";
     in-out property <bool> processing: false;
+    in-out property <bool> show-update: false;
+    in-out property <string> update-version: "";
     in-out property <float> waveform-phase: 0;
 
     waveform-timer := Timer {
@@ -163,6 +165,7 @@ export component SettingsWindow inherits Window {
     callback view-details();
     callback microphone-selected(string);
     callback processing-toggled(bool);
+    callback update-install();
 
     // A short first-frame delay lets the window fade into view.
     private property <bool> launch-ready: false;
@@ -294,7 +297,7 @@ export component SettingsWindow inherits Window {
             }
 
             T {
-                text: "v1.1.0";
+                text: "v1.0.7";
                 s: 21;
                 color: #424a70;
                 x: 152 * S.u;
@@ -446,7 +449,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 T {
-                    text: "Skript v1.1.0";
+                    text: "Skript v1.0.7";
                     s: 31;
                     font-weight: 700;
                     x: 132 * S.u;
@@ -1149,6 +1152,37 @@ export component SettingsWindow inherits Window {
                         root.show-system-details = false;
                     }
                 }
+            }
+        }
+
+        // UPDATE PROMPT
+        Rectangle {
+            visible: root.show-update;
+            x: 455 * S.u;
+            y: 285 * S.u;
+            width: 465 * S.u;
+            height: 250 * S.u;
+            background: #faf9ff;
+            border-width: 1px;
+            border-color: #c5c6dc;
+            border-radius: 20 * S.u;
+            drop-shadow-blur: 18 * S.u;
+            drop-shadow-color: #151a3640;
+
+            T { text: "Skript update available"; s: 28; font-weight: 700; x: 28 * S.u; y: 28 * S.u; }
+            T { text: "Version " + root.update-version + " is ready to install."; s: 19; color: #323b60; x: 28 * S.u; y: 78 * S.u; }
+            T { text: "The installer will open in a terminal."; s: 17; color: #596080; x: 28 * S.u; y: 111 * S.u; }
+
+            Card {
+                x: 28 * S.u; y: 169 * S.u; width: 190 * S.u; height: 48 * S.u;
+                background: #4489f5; border-color: #4489f5;
+                T { text: "Install update"; s: 19; font-weight: 600; color: white; x: 0; y: 0; width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.show-update = false; root.update-install(); } }
+            }
+            Card {
+                x: 235 * S.u; y: 169 * S.u; width: 190 * S.u; height: 48 * S.u;
+                T { text: "Later"; s: 19; font-weight: 600; x: 0; y: 0; width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.show-update = false; } }
             }
         }
     }

@@ -30,14 +30,40 @@ const EXTENSION_ID: &str = "skript-overlay@local";
 const APP_ID: &str = "io.github.rudrajeetcodes.skript";
 const DEFAULT_MICROPHONE: &str = "Default Microphone";
 
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    let parse = |version: &str| -> Option<Vec<u64>> {
+        version.trim_start_matches('v').split('.').map(|part| part.parse::<u64>().ok()).collect()
+    };
+    let (Some(mut latest), Some(mut current)) = (parse(latest), parse(current)) else { return false };
+    let width = latest.len().max(current.len());
+    latest.resize(width, 0);
+    current.resize(width, 0);
+    latest > current
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::is_newer_version;
+
+    #[test]
+    fn only_newer_release_versions_trigger_updates() {
+        assert!(is_newer_version("v1.0.7", "1.0.6"));
+        assert!(!is_newer_version("v1.0.6", "1.0.6"));
+        assert!(!is_newer_version("v1.0.5", "1.0.6"));
+        assert!(!is_newer_version("not-a-version", "1.0.6"));
+    }
+}
+
 pub enum BackendCommand {
     Quit,
     SetKeybind(String),
+    OpenUpdate,
 }
 
 pub enum UiEvent {
     ShowSettings,
     KeybindChanged(String),
+    UpdateAvailable(String),
 }
 
 struct OverlayClient {
@@ -203,6 +229,26 @@ pub async fn run_with_commands(
     mut commands: UnboundedReceiver<BackendCommand>,
     ui_events: Sender<UiEvent>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let update_sender = ui_events.clone();
+    tokio::spawn(async move {
+        let output = tokio::process::Command::new("curl")
+            .args(["-fsSL", "--max-time", "5", "https://api.github.com/repos/RudrajeetCodes/Skript/releases/latest"])
+            .output().await;
+        let Ok(output) = output else { return };
+        if !output.status.success() { return; }
+        let Ok(release) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else { return };
+        let Some(tag) = release.get("tag_name").and_then(serde_json::Value::as_str) else { return };
+        let latest = tag.trim_start_matches('v');
+        let current_version = if cfg!(debug_assertions) {
+            env::var("SKRIPT_CURRENT_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned())
+        } else {
+            env!("CARGO_PKG_VERSION").to_owned()
+        };
+        if is_newer_version(latest, &current_version) {
+            let _ = update_sender.send(UiEvent::UpdateAvailable(latest.to_owned()));
+        }
+    });
+
     let asr_worker = crate::asr::AsrWorker::start().await?;
 
     ensure_overlay().await?;
@@ -294,6 +340,14 @@ pub async fn run_with_commands(
                     BackendCommand::Quit => {
                         println!("[Skript] Quit requested.");
                         break;
+                    }
+                    BackendCommand::OpenUpdate => {
+                        let command = "curl -fL -o install.sh https://raw.githubusercontent.com/RudrajeetCodes/Skript/main/install.sh && chmod +x install.sh && ./install.sh";
+                        let terminal = if Command::new("kgx").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().await.is_ok() { "kgx" } else { "gnome-terminal" };
+                        if let Err(error) = Command::new(terminal).args(["--", "bash", "-lc", command]).spawn() {
+                            eprintln!("[Skript] Could not open installer terminal: {error}");
+                            let _ = Command::new("xdg-open").arg("https://github.com/RudrajeetCodes/Skript/releases/latest").spawn();
+                        }
                     }
                     BackendCommand::SetKeybind(new_keybind) => {
                         if is_recording {

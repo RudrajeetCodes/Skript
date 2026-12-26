@@ -53,8 +53,8 @@ export default class SkriptOverlay extends Extension {
             opacity: 0,
             layout_manager: new Clutter.BinLayout(),
             style: `
-                background-color: #080808;
-                border: 1px solid #292929;
+                background-color: #faf9ff;
+                border: 1px solid #d6d9f3;
                 border-radius: 24px;
             `,
         });
@@ -68,7 +68,7 @@ export default class SkriptOverlay extends Extension {
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
             style: `
-                color: #dedede;
+                color: #26305b;
                 font-size: 23px;
                 font-weight: 500;
                 text-align: center;
@@ -86,8 +86,8 @@ export default class SkriptOverlay extends Extension {
             opacity: 0,
             layout_manager: new Clutter.FixedLayout(),
             style: `
-                background-color: #080808;
-                border: 1px solid #292929;
+                background-color: #faf9ff;
+                border: 1px solid #d6d9f3;
                 border-radius: 24px;
             `,
         });
@@ -99,7 +99,7 @@ export default class SkriptOverlay extends Extension {
                 height: 5,
                 opacity: 0,
                 style: `
-                    background-color: #dedede;
+                    background-color: ${['#2fd5f0', '#37c8f1', '#4bb0f4', '#668ef8', '#8b6cf5', '#a66aff'][i % 6]};
                     border-radius: 2px;
                 `,
             });
@@ -117,7 +117,7 @@ export default class SkriptOverlay extends Extension {
                 height: 6,
                 opacity: 0,
                 style: `
-                    background-color: #dedede;
+                    background-color: #6f80ff;
                     border-radius: 3px;
                 `,
             });
