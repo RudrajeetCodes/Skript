@@ -203,7 +203,7 @@ class ASRHandler(socketserver.StreamRequestHandler):
                 # code-switching for Hinglish. Formatter output is Roman Hindi.
                 segments, info = recognizer.transcribe(
                     audio,
-                    language=None,
+                    language="en",
                     beam_size=1,
                     without_timestamps=True,
                 )
