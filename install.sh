@@ -16,6 +16,10 @@ URL="https://github.com/RudrajeetCodes/Skript/releases/latest/download/${PKG}.ta
 RELEASE_BASE="https://github.com/RudrajeetCodes/Skript/releases/latest/download"
 FORMATTER_ASSET="skript-format-model.gguf"
 FORMATTER_FILENAME="qwen2.5-1.5b-instruct-q4_k_m.gguf"
+LLAMA_VERSION="0.3.38"
+LLAMA_WHEEL_NAME="llama_cpp_python-${LLAMA_VERSION}-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+LLAMA_WHEEL_URL="https://github.com/abetlen/llama-cpp-python/releases/download/v${LLAMA_VERSION}/${LLAMA_WHEEL_NAME}"
+LLAMA_WHEEL_SHA256="9a27213ff2b65614f3a25d87cf1721829588ed475650e84ded16a8dedb033426"
 
 TMP="$(mktemp -d)"
 SNAP=""
@@ -28,6 +32,56 @@ log() { echo "[Skript] $*"; }
 die() { echo "[Error] $*" >&2; exit 1; }
 warn() { echo "[Warning] $*" >&2; }
 key() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+
+is_complete_zip() {
+    python3 - "$1" <<'PY'
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    if archive.testzip() is not None:
+        raise SystemExit(1)
+    if not archive.namelist():
+        raise SystemExit(1)
+PY
+}
+
+download_verified_wheel() {
+    local url="$1" expected="$2" dest="$3"
+    local part="${dest}.part"
+    mkdir -p "$(dirname "$dest")"
+    rm -f "$dest" "$part"
+
+    local attempt
+    for attempt in 1 2 3 4 5; do
+        # Resume partial transfers; GitHub occasionally returns empty or
+        # truncated responses for release assets. Never install unverified bytes.
+        if curl -fLsS \
+            --retry 5 --retry-all-errors --retry-delay 2 \
+            --connect-timeout 20 --max-time 600 \
+            --speed-time 120 --speed-limit 1000 \
+            -C - "$url" -o "$part"; then
+            if [[ ! -s "$part" ]]; then
+                warn "Wheel download was empty (attempt ${attempt}); retrying."
+                rm -f "$part"
+            elif is_complete_zip "$part" &&
+                 [[ "$(sha256sum "$part" | awk '{print $1}')" == "$expected" ]]; then
+                mv "$part" "$dest"
+                return 0
+            else
+                # Discard corrupt or mismatched bytes before retrying.
+                warn "Wheel failed integrity verification (attempt ${attempt}); retrying."
+                rm -f "$part"
+            fi
+        else
+            warn "Wheel download failed (attempt ${attempt}); retrying."
+            [[ -s "$part" ]] || rm -f "$part"
+        fi
+        sleep $((attempt * 2))
+    done
+    rm -f "$part"
+    return 1
+}
 
 MODELS=(config.json model.bin tokenizer.json vocabulary.json preprocessor_config.json)
 
@@ -166,11 +220,21 @@ if [[ -x "${ROOT}/venv/bin/python" ]] &&
     log "Reusing existing Python environment."
 else
     log "Preparing Python environment..."
+    REQ_FILE="${PACKAGE}/worker/requirements.txt"
+    [[ -f "$REQ_FILE" ]] || die "Python requirements missing."
+    grep -Eq "^llama-cpp-python==${LLAMA_VERSION//./\\.}([[:space:]]|$)" "$REQ_FILE" ||
+        die "Python requirements do not pin llama-cpp-python==${LLAMA_VERSION}."
+
+    WHEEL_STAGE="${TMP}/wheels"
+    WHEEL_PATH="${WHEEL_STAGE}/${LLAMA_WHEEL_NAME}"
+    log "Downloading the pinned llama-cpp-python CPU wheel..."
+    download_verified_wheel "$LLAMA_WHEEL_URL" "$LLAMA_WHEEL_SHA256" "$WHEEL_PATH" ||
+        die "Could not download and verify the pinned llama-cpp-python wheel."
+
     python3 -m venv "${TMP}/venv"
     "${TMP}/venv/bin/python" -m pip install --disable-pip-version-check \
         --only-binary=llama-cpp-python \
-        --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu \
-        -r "${PACKAGE}/worker/requirements.txt"
+        -r "$REQ_FILE" "$WHEEL_PATH"
     "${TMP}/venv/bin/python" -c \
         "import faster_whisper, llama_cpp; assert faster_whisper.__version__ == '1.2.1'; assert llama_cpp.__version__ == '0.3.38'; from faster_whisper import WhisperModel" ||
         die "Python environment validation failed."

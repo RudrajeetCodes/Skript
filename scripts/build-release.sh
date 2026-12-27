@@ -9,9 +9,16 @@ PACKAGE_DIR="${STAGING_DIR}/${PACKAGE_NAME}"
 
 MODEL_DIR="${ROOT_DIR}/models/hinglish/ct2/int8"
 MODEL_REPO="MSpider3/whisper-hindi2hinglish-swift-ct2"
-MODEL_REVISION="main"
+MODEL_REVISION="484362f23d657c07c2762ce1c52d7b4a7ab49d25"
 MODEL_SOURCE="https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}"
 MODEL_BIN_SHA256="223a6e80ea056a01a7bf748a44e7a1c11ab79601ce5f84720365aac38565b87f"
+MODEL_FILE_SHA256=(
+    "config.json:7dcc85f06f98312a1146df7f28959c358c87ab3d01c369eacd4b22f1ec2c43e4"
+    "model.bin:223a6e80ea056a01a7bf748a44e7a1c11ab79601ce5f84720365aac38565b87f"
+    "preprocessor_config.json:a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d"
+    "tokenizer.json:7e146198186d5e3b9ce7d9d7f131b69b44569eaed9ad64a5516629a6c6a865c4"
+    "vocabulary.json:22f3cb2fc2be1545b9a7db8e993ddd59aeccadfbc7d7b00ca517ca8960864766"
+)
 EXTENSION_DIR="${ROOT_DIR}/packaging/gnome-extension/skript-overlay@local"
 FORMATTER_MODEL_DIR="${ROOT_DIR}/models/formatter"
 FORMATTER_MODEL_FILE="qwen2.5-1.5b-instruct-q4_k_m.gguf"
@@ -118,8 +125,14 @@ for file in "${required_model_files[@]}"; do
     [[ -s "${MODEL_DIR}/${file}" ]] ||
         fail "Required model file missing or empty: ${MODEL_DIR}/${file}. Provide the pinned CTranslate2 model files."
 done
+for entry in "${MODEL_FILE_SHA256[@]}"; do
+    file="${entry%%:*}"
+    expected="${entry#*:}"
+    [[ "$(sha256sum "${MODEL_DIR}/${file}" | awk '{print $1}')" == "$expected" ]] ||
+        fail "Pinned speech model file checksum verification failed: ${file}"
+done
 [[ "$(sha256sum "${MODEL_DIR}/model.bin" | awk '{print $1}')" == "$MODEL_BIN_SHA256" ]] ||
-    fail "Pinned Whisper-small model checksum verification failed."
+    fail "Pinned Whisper model checksum verification failed."
 
 log "Building Rust application..."
 

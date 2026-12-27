@@ -32,6 +32,7 @@ pub fn run_settings(
     ui.set_integrated_gpu(SharedString::from(system_info.integrated_gpu));
     ui.set_os_name(SharedString::from(system_info.os_name));
     ui.set_kernel_version(SharedString::from(system_info.kernel_version));
+    ui.set_app_version(SharedString::from(env!("CARGO_PKG_VERSION")));
 
     // Load saved configuration. The portal's actual trigger description will
     // replace this initial value once the backend finishes registering.

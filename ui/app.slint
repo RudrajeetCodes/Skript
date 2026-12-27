@@ -11,6 +11,7 @@ export component SettingsWindow inherits Window {
     background: transparent;
 
     in-out property <int> selected-page: 0;
+    in property <string> app-version: "";
 
     // MAIN BACKGROUND
     Rectangle {
@@ -92,7 +93,7 @@ export component SettingsWindow inherits Window {
         Text {
             x: 104px;
             y: 70px;
-            text: "v1.0.7";
+            text: "v" + root.app-version;
             font-size: 12px;
             color: #414056;
         }

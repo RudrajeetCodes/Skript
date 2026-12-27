@@ -6,13 +6,15 @@ Skript is a lightweight, privacy-first, offline voice-to-text utility for Linux.
 
 ## Features
 
-- Global push-to-talk: `Ctrl + Shift + L`
-- Local English and Hinglish speech recognition
+- Global push-to-talk with configurable keybinds (default `Ctrl + Shift + L`)
+- Local English and Hinglish speech recognition in Roman script
+- Offline on-device formatting for punctuation, capitalization and light grammar cleanup
+- Roman Hindi preservation with safe fallback to the raw transcript
 - No cloud processing or voice uploads
 - Minimal GNOME recording overlay
+- Official desktop settings interface with microphone selection and system details
 - Automatic text insertion
 - CPU-based INT8 inference
-- Optional on-device punctuation and light transcript cleanup
 
 ## Requirements
 
@@ -21,6 +23,8 @@ Skript is a lightweight, privacy-first, offline voice-to-text utility for Linux.
 - Wayland
 - x86_64 architecture
 - Working microphone
+
+Windows is not supported in v1.1.0; it remains a future roadmap item.
 
 ## Installation
 
@@ -34,13 +38,16 @@ curl -fL -o install.sh https://raw.githubusercontent.com/RudrajeetCodes/Skript/m
 
 The installer automatically:
 
-- Downloads the latest Skript release.
-- Verifies the SHA256 checksum.
-- Installs required system dependencies.
-- Sets up the local Python environment.
-- Installs the offline speech recognition model.
+- Downloads the latest Skript Linux release archive and verifies its SHA256 checksum.
+- Installs required system dependencies (`ydotool`, `wl-clipboard`, Python).
+- Sets up a local Python environment with pinned, checksum-verified dependencies.
+- Installs the bundled offline speech recognition model.
 - Downloads and verifies the 1.1 GB Qwen GGUF text-formatting model.
-- Configures the GNOME extension and ydotool.
+- Configures the GNOME extension, ydotool system service and desktop integration.
+
+The speech recognition model is included in the release archive (about 73 MB for
+`model.bin` and roughly 78 MB including its tokenizer and configuration files)
+and is installed to `~/.local/share/skript/models/hinglish/ct2/int8/`.
 
 The formatter adds about 1.04 GiB of model storage and is installed to
 `~/.local/share/skript/models/formatter/`. The larger initial download is
@@ -57,24 +64,25 @@ If your shell reports `skript: command not found`, run `~/.local/bin/skript` or 
 
 ## Usage
 
-1. Press `Ctrl + Shift + L` to start recording.
+1. Press `Ctrl + Shift + L` (or your configured keybind) to start recording.
 2. Speak naturally.
-3. Press `Ctrl + Shift + L` again to stop recording.
+3. Press the keybind again to stop recording.
 4. Your transcription is inserted into the active application.
 
 When online, Skript checks GitHub for a newer release at startup. If one is available, Settings offers to open the installer in a terminal; choosing Later dismisses the prompt. The check is skipped silently when GitHub cannot be reached.
 
 ## Privacy
 
-Skript processes speech locally on your machine.
+Skript processes speech and formatting locally on your machine.
 
 - No cloud-based speech recognition.
 - No voice uploads.
 - No account required.
 - Audio stays on your machine.
-- English and Hinglish recognition use the bundled Whisper-small Hinglish model with automatic language detection. Hindi/Hinglish text is intended to remain in Roman Hindi (Latin letters); there is no separate English model.
+- Both English and Hinglish recognition use the bundled MSpider3/whisper-hindi2hinglish-swift-ct2 model (CTranslate2 INT8), which outputs Roman-script Hinglish and English. There is no separate English model.
+- Optional formatting uses a local Qwen2.5-1.5B-Instruct GGUF model on the CPU through llama.cpp. No transcript leaves the device.
 
-Internet access is required for the initial installation. Once installed, speech recognition works offline.
+Internet access is required for the initial installation. Once installed, speech recognition and formatting work offline.
 The local formatter also runs offline after its model has been installed. If it
 is unavailable, disabled, times out, or returns invalid text, Skript inserts
 the original ASR transcript. The formatter is prompted to preserve Hinglish
@@ -88,6 +96,7 @@ the spoken sample and is not guaranteed by the model's multilingual label.
 - faster-whisper
 - CTranslate2
 - llama.cpp through `llama-cpp-python` (CPU backend)
+- Slint
 - GNOME Shell
 - ydotool
 - wl-clipboard
@@ -100,11 +109,28 @@ Use the `uninstall.sh` script from the project repository:
 ./uninstall.sh
 ```
 
+The uninstaller restores files recorded in the installation manifest, removes
+Skript-managed assets, and leaves unrelated user data and configuration intact.
+
 ## License
 
 Skript is licensed under the MIT License. See `LICENSE`.
 
-The release pipeline downloads the pinned CTranslate2 INT8 export of `jatinbishla/whisper-small-hinglish-lora` (revision `4ded303944e89fdbef02c8b3b3dafc9afe818bba`, about 245 MB) and includes it in the release archive. Whisper uses automatic language detection for English and mixed speech; formatter output is validated to use Roman Hindi. See `MODEL-LICENSE.md` for model and dataset attribution/licensing details. The text formatter remains a separate local model.
+The release pipeline downloads the pinned CTranslate2 INT8 export
+`MSpider3/whisper-hindi2hinglish-swift-ct2` at revision
+`484362f23d657c07c2762ce1c52d7b4a7ab49d25` (about 73 MB) and includes every
+required model file in the release archive. It is an INT8 CTranslate2 conversion
+of `Oriserve/Whisper-Hindi2Hinglish-Swift` (Apache-2.0), a fine-tune of
+`openai/whisper-base` for Hindi and Hinglish speech that outputs Roman-script
+Hinglish while keeping English in English. The model card declares the model
+under Apache-2.0. See `MODEL-LICENSE.md` for model attribution and licensing
+details.
+
+The optional offline formatter is Qwen2.5-1.5B-Instruct-GGUF (Q4_K_M), pinned at
+revision `91cad51170dc346986eccefdc2dd33a9da36ead9` and distributed as a separate
+release asset, `skript-format-model.gguf` (1,117,320,736 bytes, Apache-2.0). It
+is downloaded separately and installed locally; the upstream license text is
+installed at `~/.local/share/skript/models/formatter/LICENSE`.
 
 ## Troubleshooting
 

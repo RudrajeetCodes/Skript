@@ -152,6 +152,7 @@ export component SettingsWindow inherits Window {
     in property <string> integrated-gpu: "Unknown";
     in property <string> os-name: "Unknown";
     in property <string> kernel-version: "Unknown";
+    in property <string> app-version: "";
 
     in-out property <bool> show-system-details: false;
     in-out property <bool> capturing-keybind: false;
@@ -297,7 +298,7 @@ export component SettingsWindow inherits Window {
             }
 
             T {
-                text: "v1.0.7";
+                text: "v" + root.app-version;
                 s: 21;
                 color: #424a70;
                 x: 152 * S.u;
@@ -449,7 +450,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 T {
-                    text: "Skript v1.0.7";
+                    text: "Skript v" + root.app-version;
                     s: 31;
                     font-weight: 700;
                     x: 132 * S.u;

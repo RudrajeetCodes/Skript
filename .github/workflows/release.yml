@@ -18,6 +18,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libfontconfig1-dev libfreetype6-dev pkg-config curl
       - name: Build release archive and checksum
         run: ./scripts/build-release.sh
+      - name: Verify release artifacts
+        run: |
+          set -euo pipefail
+          test -s dist/skript-linux-x86_64.tar.gz
+          test -s dist/skript-linux-x86_64.tar.gz.sha256
+          test -s dist/skript-format-model.gguf
+          test -s dist/skript-format-model.gguf.sha256
+          (cd dist && sha256sum -c skript-linux-x86_64.tar.gz.sha256)
+          (cd dist && sha256sum -c skript-format-model.gguf.sha256)
+          tar -tzf dist/skript-linux-x86_64.tar.gz | grep -Fq 'skript-linux-x86_64/models/hinglish/ct2/int8/model.bin'
+          tar -tzf dist/skript-linux-x86_64.tar.gz | grep -Fq 'skript-linux-x86_64/worker/requirements.txt'
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -26,4 +37,4 @@ jobs:
             dist/skript-linux-x86_64.tar.gz dist/skript-linux-x86_64.tar.gz.sha256 \
             dist/skript-format-model.gguf dist/skript-format-model.gguf.sha256 \
             --title "Skript ${GITHUB_REF_NAME}" \
-            --notes "Linux x86_64 release. Includes the offline speech model and a separately checksummed 1.1 GB local text-formatting model. See MODEL-LICENSE.md for model terms."
+            --notes "Linux x86_64 release. Includes the offline MSpider3/whisper-hindi2hinglish-swift-ct2 CTranslate2 INT8 speech model and a separately checksummed 1.1 GB Qwen2.5-1.5B-Instruct Q4_K_M local text-formatting model. See README.md and MODEL-LICENSE.md for details and model attribution/licensing."
