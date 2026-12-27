@@ -13,6 +13,17 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Determine release tag
+        id: release
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            version="$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)"
+            tag="v${version}"
+          fi
+          [[ -n "${tag}" && "${tag}" != "v" ]] || { echo "Could not determine release tag" >&2; exit 1; }
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
       - uses: dtolnay/rust-toolchain@stable
       - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libfontconfig1-dev libfreetype6-dev pkg-config curl
@@ -27,14 +38,16 @@ jobs:
           test -s dist/skript-format-model.gguf.sha256
           (cd dist && sha256sum -c skript-linux-x86_64.tar.gz.sha256)
           (cd dist && sha256sum -c skript-format-model.gguf.sha256)
-          tar -tzf dist/skript-linux-x86_64.tar.gz | grep -Fq 'skript-linux-x86_64/models/hinglish/ct2/int8/model.bin'
-          tar -tzf dist/skript-linux-x86_64.tar.gz | grep -Fq 'skript-linux-x86_64/worker/requirements.txt'
+          tar -tzf dist/skript-linux-x86_64.tar.gz > /tmp/release-archive-contents.txt
+          grep -Fq 'skript-linux-x86_64/models/hinglish/ct2/int8/model.bin' /tmp/release-archive-contents.txt
+          grep -Fq 'skript-linux-x86_64/worker/requirements.txt' /tmp/release-archive-contents.txt
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
+          tag="${{ steps.release.outputs.tag }}"
+          gh release create "${tag}" \
             dist/skript-linux-x86_64.tar.gz dist/skript-linux-x86_64.tar.gz.sha256 \
             dist/skript-format-model.gguf dist/skript-format-model.gguf.sha256 \
-            --title "Skript ${GITHUB_REF_NAME}" \
+            --title "Skript ${tag}" \
             --notes "Linux x86_64 release. Includes the offline MSpider3/whisper-hindi2hinglish-swift-ct2 CTranslate2 INT8 speech model and a separately checksummed 1.1 GB Qwen2.5-1.5B-Instruct Q4_K_M local text-formatting model. See README.md and MODEL-LICENSE.md for details and model attribution/licensing."
