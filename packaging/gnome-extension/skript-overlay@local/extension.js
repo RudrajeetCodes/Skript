@@ -23,12 +23,12 @@ export default class SkriptOverlay extends Extension {
         this._animationId = null;
         this._monitorChangedId = null;
         this._watchdogId = null;
-        this._resultTimeoutId = null;
-        this._safetyTimeoutId = null;
 
         this._lastHeartbeat = 0;
 
         this._animationState = 'hidden';
+        this._stateEnteredAt = 0;
+        this._resultSuccess = true;
 
         this._audioLevel = 0;
         this._displayLevel = 0;
@@ -192,13 +192,212 @@ export default class SkriptOverlay extends Extension {
     // ANIMATION LOOP
     // ----------------------------------------
 
-    _animate() {
-        this._phase += 0.075;
+    _easeOutCubic(t) {
+        t = Math.max(0, Math.min(1, t));
+        return 1 - Math.pow(1 - t, 3);
+    }
 
-        if (this._animationState === 'visible') {
+    _easeInCubic(t) {
+        t = Math.max(0, Math.min(1, t));
+        return t * t * t;
+    }
+
+    _easeInOutCubic(t) {
+        t = Math.max(0, Math.min(1, t));
+        return t < 0.5
+            ? 4 * t * t * t
+            : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+
+    _enterState(state) {
+        this._animationState = state;
+        this._stateEnteredAt = GLib.get_monotonic_time();
+    }
+
+    _animate() {
+        const now = GLib.get_monotonic_time();
+
+        this._phase += 0.075;
+        this._advanceState(now);
+        this._render(now);
+    }
+
+    _advanceState(now) {
+        for (let guard = 0; guard < 6; guard++) {
+            const elapsedMs = (now - this._stateEnteredAt) / 1000;
+
+            if (this._animationState === 'rising' && elapsedMs >= 440) {
+                this._animationState = 'expanding';
+                this._stateEnteredAt += 440_000;
+                continue;
+            }
+
+            if (this._animationState === 'expanding' && elapsedMs >= 500) {
+                this._animationState = 'visible';
+                this._stateEnteredAt += 500_000;
+                continue;
+            }
+
+            if (this._animationState === 'result' && elapsedMs >= 1170) {
+                this._animationState = 'falling';
+                this._stateEnteredAt += 1_170_000;
+                continue;
+            }
+
+            if (this._animationState === 'falling' && elapsedMs >= 480) {
+                this._animationState = 'hidden';
+                this._stateEnteredAt = now;
+            }
+
+            break;
+        }
+    }
+
+    _render(now) {
+        if (!this._pill || !this._ball || !this._resultIcon)
+            return;
+
+        const state = this._animationState;
+        const elapsed = Math.max(
+            0,
+            (now - this._stateEnteredAt) / 1000
+        );
+
+        if (state === 'hidden') {
+            this._pill.visible = false;
+            this._ball.visible = false;
+            this._resultIcon.visible = false;
+            this._pill.opacity = 0;
+            this._ball.opacity = 0;
+            this._resultIcon.opacity = 0;
+            this._pill.translation_y = 0;
+            this._ball.translation_y = 0;
+            for (const bar of this._bars)
+                bar.opacity = 0;
+            for (const dot of this._dots) {
+                dot.opacity = 0;
+                dot.scale_x = 1;
+                dot.scale_y = 1;
+            }
+            return;
+        }
+
+        const monitor = Main.layoutManager.primaryMonitor;
+
+        if (!monitor)
+            return;
+
+        const centerX = Math.round(monitor.x + monitor.width / 2);
+        const y = Math.round(monitor.y + monitor.height - 48 - 24);
+
+        if (state === 'rising') {
+            const t = this._easeOutCubic(elapsed / 440);
+
+            this._pill.visible = false;
+            this._resultIcon.visible = false;
+            this._resultIcon.opacity = 0;
+            this._ball.visible = true;
+            this._ball.opacity = 255;
+            this._ball.set_position(centerX - 24, y);
+            this._ball.translation_y = 65 * (1 - t);
+        } else if (state === 'expanding') {
+            const expandT = this._easeOutCubic(elapsed / 500);
+            const width = 48 + 108 * expandT;
+            const fadeT = Math.min(1, elapsed / 220);
+
+            this._ball.visible = elapsed < 220;
+            this._ball.opacity = Math.round(255 * (1 - fadeT));
+            this._ball.translation_y = 0;
+            this._pill.visible = true;
+            this._pill.opacity = 255;
+            this._pill.width = width;
+            this._pill.translation_y = 0;
+            this._pill.set_position(centerX - width / 2, y);
+            this._resultIcon.visible = false;
+            this._resultIcon.opacity = 0;
+        } else if (state === 'visible') {
+            this._pill.visible = true;
+            this._pill.opacity = 255;
+            this._pill.width = 156;
+            this._pill.translation_y = 0;
+            this._pill.set_position(centerX - 78, y);
+            this._ball.visible = false;
+            this._ball.opacity = 0;
+            this._resultIcon.visible = false;
+            this._resultIcon.opacity = 0;
+
+            const opacity = Math.round(
+                255 * Math.min(1, elapsed / 280)
+            );
             this._animateWaveform();
-        } else if (this._animationState === 'processing') {
+            for (const bar of this._bars)
+                bar.opacity = opacity;
+        } else if (state === 'processing') {
+            this._pill.visible = true;
+            this._pill.opacity = 255;
+            this._pill.width = 156;
+            this._pill.translation_y = 0;
+            this._pill.set_position(centerX - 78, y);
+            this._ball.visible = false;
+            this._ball.opacity = 0;
+            this._resultIcon.visible = false;
+            this._resultIcon.opacity = 0;
+            for (const bar of this._bars)
+                bar.opacity = 0;
             this._animateDots();
+        } else if (state === 'result') {
+            this._ball.set_position(centerX - 24, y);
+            this._ball.translation_y = 0;
+
+            if (elapsed < 420) {
+                const t = this._easeInOutCubic(elapsed / 420);
+                const width = 48 + 108 * (1 - t);
+
+                this._pill.visible = true;
+                this._pill.opacity = 255;
+                this._pill.width = width;
+                this._pill.translation_y = 0;
+                this._pill.set_position(centerX - width / 2, y);
+                this._ball.visible = false;
+                this._resultIcon.visible = false;
+                this._resultIcon.opacity = 0;
+            } else {
+                const iconT = this._easeInOutCubic((elapsed - 420) / 250);
+
+                this._pill.visible = false;
+                this._pill.opacity = 0;
+                this._ball.visible = true;
+                this._ball.opacity = 255;
+                this._resultIcon.visible = true;
+                this._resultIcon.text = this._resultSuccess ? '✓' : '×';
+                this._resultIcon.opacity = Math.round(255 * iconT);
+            }
+
+            for (const bar of this._bars)
+                bar.opacity = 0;
+            for (const dot of this._dots) {
+                dot.opacity = 0;
+                dot.scale_x = 1;
+                dot.scale_y = 1;
+            }
+        } else if (state === 'falling') {
+            const t = this._easeInCubic(elapsed / 480);
+
+            this._pill.visible = false;
+            this._pill.opacity = 0;
+            this._resultIcon.visible = true;
+            this._resultIcon.opacity = 255;
+            this._ball.visible = true;
+            this._ball.set_position(centerX - 24, y);
+            this._ball.translation_y = 65 * t;
+            this._ball.opacity = Math.round(255 * (1 - t));
+            for (const bar of this._bars)
+                bar.opacity = 0;
+            for (const dot of this._dots) {
+                dot.opacity = 0;
+                dot.scale_x = 1;
+                dot.scale_y = 1;
+            }
         }
     }
 
@@ -269,57 +468,15 @@ export default class SkriptOverlay extends Extension {
         )
             return;
 
-        if (
-            this._animationState === 'rising' ||
-            this._animationState === 'expanding'
-        ) {
-            const monitor = Main.layoutManager.primaryMonitor;
+        this._enterState('processing');
 
-            if (!monitor)
-                return;
-
-            const centerX = Math.round(
-                monitor.x + monitor.width / 2
-            );
-
-            const y = Math.round(
-                monitor.y + monitor.height - 48 - 24
-            );
-
-            this._pill.remove_all_transitions();
-            this._ball.remove_all_transitions();
-            this._ball.visible = false;
-            this._ball.opacity = 0;
-            this._ball.translation_y = 0;
-            this._pill.visible = true;
-            this._pill.opacity = 255;
-            this._pill.width = 156;
-            this._pill.translation_y = 0;
-            this._pill.set_position(centerX - 78, y);
-        }
-
-        this._clearSafetyTimeout();
-        this._clearResultTimeout();
-        this._animationState = 'processing';
-
-        for (const bar of this._bars) {
-            bar.ease({
-                opacity: 0,
-                duration: 240,
-                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            });
-        }
+        for (const bar of this._bars)
+            bar.opacity = 0;
 
         for (const dot of this._dots) {
-            dot.opacity = 100;
+            dot.opacity = 0;
             dot.scale_x = 0.8;
             dot.scale_y = 0.8;
-
-            dot.ease({
-                opacity: 255,
-                duration: 300,
-                mode: Clutter.AnimationMode.EASE_IN_OUT_CUBIC,
-            });
         }
     }
 
@@ -338,111 +495,28 @@ export default class SkriptOverlay extends Extension {
         )
             return;
 
-        const monitor = Main.layoutManager.primaryMonitor;
-
-        if (!monitor)
-            return;
-
-        const centerX = Math.round(
-            monitor.x + monitor.width / 2
-        );
-
-        const y = Math.round(
-            monitor.y + monitor.height - 48 - 24
-        );
-
-        this._clearResultTimeout();
-        this._clearSafetyTimeout();
-        this._pill.remove_all_transitions();
-        this._ball.remove_all_transitions();
-        this._resultIcon.remove_all_transitions();
-
-        this._animationState = 'rising';
-
         this._audioLevel = 0;
         this._displayLevel = 0;
 
         this._resultIcon.visible = false;
         this._resultIcon.opacity = 0;
 
-        for (const dot of this._dots)
+        for (const dot of this._dots) {
             dot.opacity = 0;
-
-        this._ball.set_position(centerX - 24, y);
-        this._ball.translation_y = 65;
-        this._ball.opacity = 255;
-        this._ball.visible = true;
-
-        this._pill.set_position(centerX - 24, y);
-        this._pill.width = 48;
-        this._pill.translation_y = 0;
-        this._pill.opacity = 255;
-        this._pill.visible = false;
+            dot.scale_x = 1;
+            dot.scale_y = 1;
+        }
 
         for (const bar of this._bars)
             bar.opacity = 0;
 
-        this._armSafetyTimeout(1400, () => {
-            if (
-                this._animationState === 'rising' ||
-                this._animationState === 'expanding'
-            ) {
-                log('[Skript] Overlay expand fallback');
-                this._forceRecordingVisible();
-            }
-        });
+        this._pill.visible = false;
+        this._pill.opacity = 0;
+        this._ball.visible = true;
+        this._ball.opacity = 255;
+        this._ball.translation_y = 65;
 
-        this._ball.ease({
-            translation_y: 0,
-            duration: 440,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-
-            onComplete: () => {
-                if (
-                    this._stopping ||
-                    this._animationState !== 'rising'
-                )
-                    return;
-
-                this._animationState = 'expanding';
-
-                this._pill.visible = true;
-                this._pill.width = 48;
-                this._pill.set_position(centerX - 24, y);
-
-                this._ball.ease({
-                    opacity: 0,
-                    duration: 220,
-                    mode: Clutter.AnimationMode.EASE_IN_OUT_CUBIC,
-                });
-
-                this._pill.ease({
-                    width: 156,
-                    x: centerX - 78,
-                    duration: 500,
-                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-
-                    onComplete: () => {
-                        if (
-                            this._stopping ||
-                            this._animationState !== 'expanding'
-                        )
-                            return;
-
-                        this._ball.visible = false;
-                        this._animationState = 'visible';
-
-                        for (const bar of this._bars) {
-                            bar.ease({
-                                opacity: 255,
-                                duration: 280,
-                                mode: Clutter.AnimationMode.EASE_IN_OUT_CUBIC,
-                            });
-                        }
-                    },
-                });
-            },
-        });
+        this._enterState('rising');
     }
 
     // ----------------------------------------
@@ -462,9 +536,7 @@ export default class SkriptOverlay extends Extension {
         if (this._animationState !== 'processing')
             this._showProcessing();
 
-        this._clearResultTimeout();
-        this._clearSafetyTimeout();
-        this._animationState = 'result';
+        this._resultSuccess = !!success;
 
         for (const dot of this._dots)
             dot.opacity = 0;
@@ -472,98 +544,7 @@ export default class SkriptOverlay extends Extension {
         for (const bar of this._bars)
             bar.opacity = 0;
 
-        const monitor = Main.layoutManager.primaryMonitor;
-
-        if (!monitor)
-            return;
-
-        const centerX = Math.round(
-            monitor.x + monitor.width / 2
-        );
-
-        const y = Math.round(
-            monitor.y + monitor.height - 48 - 24
-        );
-
-        this._armSafetyTimeout(2600, () => {
-            if (
-                this._animationState === 'result' ||
-                this._animationState === 'falling'
-            ) {
-                log('[Skript] Overlay result hide fallback');
-                this._hideImmediately();
-            }
-        });
-
-        this._pill.ease({
-            width: 48,
-            x: centerX - 24,
-            duration: 420,
-            mode: Clutter.AnimationMode.EASE_IN_OUT_CUBIC,
-
-            onComplete: () => {
-                if (
-                    this._stopping ||
-                    this._animationState !== 'result'
-                )
-                    return;
-
-                this._pill.visible = false;
-
-                this._ball.set_position(centerX - 24, y);
-                this._ball.translation_y = 0;
-                this._ball.opacity = 255;
-                this._ball.visible = true;
-
-                this._resultIcon.text = success ? '✓' : '×';
-                this._resultIcon.visible = true;
-                this._resultIcon.opacity = 0;
-
-                this._resultIcon.ease({
-                    opacity: 255,
-                    duration: 250,
-                    mode: Clutter.AnimationMode.EASE_IN_OUT_CUBIC,
-                });
-
-                this._clearResultTimeout();
-                this._resultTimeoutId = GLib.timeout_add(
-                    GLib.PRIORITY_DEFAULT,
-                    750,
-                    () => {
-                        this._resultTimeoutId = null;
-
-                        if (
-                            this._stopping ||
-                            this._animationState !== 'result'
-                        )
-                            return GLib.SOURCE_REMOVE;
-
-                        this._animationState = 'falling';
-
-                        this._ball.ease({
-                            translation_y: 65,
-                            opacity: 0,
-                            duration: 480,
-                            mode: Clutter.AnimationMode.EASE_IN_CUBIC,
-
-                            onComplete: () => {
-                                if (
-                                    this._stopping ||
-                                    this._animationState !== 'falling'
-                                )
-                                    return;
-
-                                this._ball.visible = false;
-                                this._resultIcon.visible = false;
-                                this._animationState = 'hidden';
-                            },
-                        });
-
-                        return GLib.SOURCE_REMOVE;
-                    }
-                );
-            },
-        });
+        this._enterState('result');
     }
 
     // ----------------------------------------
@@ -745,72 +726,6 @@ export default class SkriptOverlay extends Extension {
         }
     }
 
-    _clearResultTimeout() {
-        if (this._resultTimeoutId === null)
-            return;
-
-        GLib.Source.remove(this._resultTimeoutId);
-        this._resultTimeoutId = null;
-    }
-
-    _clearSafetyTimeout() {
-        if (this._safetyTimeoutId === null)
-            return;
-
-        GLib.Source.remove(this._safetyTimeoutId);
-        this._safetyTimeoutId = null;
-    }
-
-    _armSafetyTimeout(ms, callback) {
-        this._clearSafetyTimeout();
-        this._safetyTimeoutId = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT,
-            ms,
-            () => {
-                this._safetyTimeoutId = null;
-
-                if (!this._stopping)
-                    callback();
-
-                return GLib.SOURCE_REMOVE;
-            }
-        );
-    }
-
-    _forceRecordingVisible() {
-        if (!this._pill || !this._ball || this._stopping)
-            return;
-
-        const monitor = Main.layoutManager.primaryMonitor;
-
-        if (!monitor)
-            return;
-
-        const centerX = Math.round(monitor.x + monitor.width / 2);
-        const y = Math.round(monitor.y + monitor.height - 48 - 24);
-
-        this._pill.remove_all_transitions();
-        this._ball.remove_all_transitions();
-
-        this._ball.visible = false;
-        this._ball.opacity = 0;
-        this._ball.translation_y = 0;
-
-        this._pill.visible = true;
-        this._pill.opacity = 255;
-        this._pill.width = 156;
-        this._pill.translation_y = 0;
-        this._pill.set_position(centerX - 78, y);
-
-        this._animationState = 'visible';
-
-        for (const bar of this._bars)
-            bar.opacity = 255;
-
-        for (const dot of this._dots)
-            dot.opacity = 0;
-    }
-
     // ----------------------------------------
     // HIDE OVERLAY IMMEDIATELY
     // ----------------------------------------
@@ -819,10 +734,7 @@ export default class SkriptOverlay extends Extension {
         if (!this._pill || !this._ball)
             return;
 
-        this._clearResultTimeout();
-        this._clearSafetyTimeout();
-
-        // Cancel active animations before hiding.
+        // Cancel legacy transitions if any survived and reset state.
         this._pill.remove_all_transitions();
         this._ball.remove_all_transitions();
 
@@ -836,6 +748,7 @@ export default class SkriptOverlay extends Extension {
             dot.remove_all_transitions();
 
         this._animationState = 'hidden';
+        this._stateEnteredAt = GLib.get_monotonic_time();
 
         this._audioLevel = 0;
         this._displayLevel = 0;
