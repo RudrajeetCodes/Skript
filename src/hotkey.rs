@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{mpsc::Sender, Arc};
 
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
+use ashpd::zbus::{Connection, Proxy};
 use ashpd::{register_host_app, AppID};
 use futures_util::StreamExt;
 
@@ -14,9 +15,12 @@ use tokio::{
     io::AsyncWriteExt,
     net::UnixStream,
     process::Command,
-    sync::{mpsc::UnboundedReceiver, Mutex},
+    sync::{
+        mpsc::{self, UnboundedReceiver},
+        Mutex,
+    },
     task::JoinHandle,
-    time::{interval, sleep, Duration},
+    time::{interval, sleep, sleep_until, Duration, Instant},
 };
 
 use crate::audio::AudioRecorder;
@@ -29,6 +33,7 @@ const QUIT_SHORTCUT_ID_PREFIX: &str = "skript-quit";
 const EXTENSION_ID: &str = "skript-overlay@local";
 const APP_ID: &str = "io.github.rudrajeetcodes.skript";
 const DEFAULT_MICROPHONE: &str = "Default Microphone";
+const MAX_RECORDING_DURATION: Duration = Duration::from_secs(120);
 
 fn is_newer_version(latest: &str, current: &str) -> bool {
     let parse = |version: &str| -> Option<Vec<u64>> {
@@ -225,6 +230,109 @@ fn shortcut_generation() -> u128 {
         .as_nanos()
 }
 
+fn spawn_lock_watchers() -> UnboundedReceiver<()> {
+    let (sender, receiver) = mpsc::unbounded_channel();
+
+    let session_sender = sender.clone();
+    tokio::spawn(async move {
+        let Ok(connection) = Connection::session().await else {
+            return;
+        };
+        let Ok(proxy) = Proxy::new(
+            &connection,
+            "org.gnome.ScreenSaver",
+            "/org/gnome/ScreenSaver",
+            "org.gnome.ScreenSaver",
+        )
+        .await
+        else {
+            return;
+        };
+
+        if let Ok(reply) = proxy.call_method("GetActive", &()).await {
+            if reply
+                .body()
+                .deserialize::<bool>()
+                .is_ok_and(|active| active)
+            {
+                let _ = session_sender.send(());
+            }
+        }
+
+        let Ok(mut signals) = proxy.receive_signal("ActiveChanged").await else {
+            return;
+        };
+        while let Some(signal) = signals.next().await {
+            if signal
+                .body()
+                .deserialize::<bool>()
+                .is_ok_and(|active| active)
+            {
+                let _ = session_sender.send(());
+            }
+        }
+    });
+
+    tokio::spawn(async move {
+        let Ok(connection) = Connection::system().await else {
+            return;
+        };
+        let Ok(proxy) = Proxy::new(
+            &connection,
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+        )
+        .await
+        else {
+            return;
+        };
+
+        let Ok(mut signals) = proxy.receive_signal("PrepareForSleep").await else {
+            return;
+        };
+        while let Some(signal) = signals.next().await {
+            if signal
+                .body()
+                .deserialize::<bool>()
+                .is_ok_and(|sleeping| sleeping)
+            {
+                let _ = sender.send(());
+            }
+        }
+    });
+
+    receiver
+}
+
+async fn wait_recording_deadline(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => sleep_until(deadline).await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
+async fn stop_recording(
+    overlay: &OverlayClient,
+    is_recording: &mut bool,
+    recorder: &mut Option<AudioRecorder>,
+    waveform_task: &mut Option<JoinHandle<()>>,
+    recording_deadline: &mut Option<Instant>,
+) {
+    *is_recording = false;
+    *recording_deadline = None;
+
+    if let Some(task) = waveform_task.take() {
+        task.abort();
+    }
+
+    if let Some(audio_recorder) = recorder.take() {
+        let _ = audio_recorder.stop();
+    }
+
+    overlay.send("STOP").await;
+}
+
 pub async fn run_with_commands(
     mut commands: UnboundedReceiver<BackendCommand>,
     ui_events: Sender<UiEvent>,
@@ -328,10 +436,12 @@ pub async fn run_with_commands(
     println!("[Skript] Ctrl + Q quits Skript.");
 
     let heartbeat_task = start_overlay_heartbeat(Arc::clone(&overlay));
+    let mut lock_events = spawn_lock_watchers();
 
     let mut is_recording = false;
     let mut recorder: Option<AudioRecorder> = None;
     let mut waveform_task: Option<JoinHandle<()>> = None;
+    let mut recording_deadline: Option<Instant> = None;
 
     loop {
         tokio::select! {
@@ -469,6 +579,7 @@ pub async fn run_with_commands(
 
                             recorder = Some(audio_recorder);
                             is_recording = true;
+                            recording_deadline = Some(Instant::now() + MAX_RECORDING_DURATION);
 
                             println!("[Skript] RECORDING START");
 
@@ -506,6 +617,7 @@ pub async fn run_with_commands(
 
                 if event.shortcut_id() == push_to_talk_id.as_str() && is_recording {
                     is_recording = false;
+                    recording_deadline = None;
 
                     if let Some(task) = waveform_task.take() {
                         task.abort();
@@ -606,6 +718,39 @@ pub async fn run_with_commands(
                             overlay.send("ERROR").await;
                         }
                     }
+                }
+            }
+
+            _ = wait_recording_deadline(recording_deadline) => {
+                if is_recording {
+                    eprintln!(
+                        "[Skript] Recording exceeded {} seconds; cancelling.",
+                        MAX_RECORDING_DURATION.as_secs()
+                    );
+                    stop_recording(
+                        &overlay,
+                        &mut is_recording,
+                        &mut recorder,
+                        &mut waveform_task,
+                        &mut recording_deadline,
+                    )
+                    .await;
+                }
+            }
+
+            Some(()) = lock_events.recv() => {
+                if is_recording {
+                    println!("[Skript] Screen locked or system suspending; cancelling recording.");
+                    stop_recording(
+                        &overlay,
+                        &mut is_recording,
+                        &mut recorder,
+                        &mut waveform_task,
+                        &mut recording_deadline,
+                    )
+                    .await;
+                } else {
+                    overlay.send("STOP").await;
                 }
             }
 

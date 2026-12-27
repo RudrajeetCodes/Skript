@@ -23,6 +23,7 @@ export default class SkriptOverlay extends Extension {
         this._animationId = null;
         this._monitorChangedId = null;
         this._watchdogId = null;
+        this._resultTimeoutId = null;
 
         this._lastHeartbeat = 0;
 
@@ -258,7 +259,7 @@ export default class SkriptOverlay extends Extension {
     }
 
     _showProcessing() {
-        if (!this._pill || this._stopping)
+        if (!this._pill || !this._ball || this._stopping)
             return;
 
         if (
@@ -266,6 +267,35 @@ export default class SkriptOverlay extends Extension {
             this._animationState === 'falling'
         )
             return;
+
+        if (
+            this._animationState === 'rising' ||
+            this._animationState === 'expanding'
+        ) {
+            const monitor = Main.layoutManager.primaryMonitor;
+
+            if (!monitor)
+                return;
+
+            const centerX = Math.round(
+                monitor.x + monitor.width / 2
+            );
+
+            const y = Math.round(
+                monitor.y + monitor.height - 48 - 24
+            );
+
+            this._pill.remove_all_transitions();
+            this._ball.remove_all_transitions();
+            this._ball.visible = false;
+            this._ball.opacity = 0;
+            this._ball.translation_y = 0;
+            this._pill.visible = true;
+            this._pill.opacity = 255;
+            this._pill.width = 156;
+            this._pill.translation_y = 0;
+            this._pill.set_position(centerX - 78, y);
+        }
 
         this._animationState = 'processing';
 
@@ -317,6 +347,11 @@ export default class SkriptOverlay extends Extension {
         const y = Math.round(
             monitor.y + monitor.height - 48 - 24
         );
+
+        this._clearResultTimeout();
+        this._pill.remove_all_transitions();
+        this._ball.remove_all_transitions();
+        this._resultIcon.remove_all_transitions();
 
         this._animationState = 'rising';
 
@@ -464,10 +499,13 @@ export default class SkriptOverlay extends Extension {
                     mode: Clutter.AnimationMode.EASE_IN_OUT_CUBIC,
                 });
 
-                GLib.timeout_add(
+                this._clearResultTimeout();
+                this._resultTimeoutId = GLib.timeout_add(
                     GLib.PRIORITY_DEFAULT,
                     750,
                     () => {
+                        this._resultTimeoutId = null;
+
                         if (
                             this._stopping ||
                             this._animationState !== 'result'
@@ -681,6 +719,14 @@ export default class SkriptOverlay extends Extension {
         }
     }
 
+    _clearResultTimeout() {
+        if (this._resultTimeoutId === null)
+            return;
+
+        GLib.Source.remove(this._resultTimeoutId);
+        this._resultTimeoutId = null;
+    }
+
     // ----------------------------------------
     // HIDE OVERLAY IMMEDIATELY
     // ----------------------------------------
@@ -688,6 +734,8 @@ export default class SkriptOverlay extends Extension {
     _hideImmediately() {
         if (!this._pill || !this._ball)
             return;
+
+        this._clearResultTimeout();
 
         // Cancel active animations before hiding.
         this._pill.remove_all_transitions();
