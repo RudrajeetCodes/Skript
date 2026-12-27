@@ -22,6 +22,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/skript-linux-x86_64.tar.gz dist/skript-linux-x86_64.tar.gz.sha256 \
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/skript-linux-x86_64.tar.gz dist/skript-linux-x86_64.tar.gz.sha256 \
+            dist/skript-format-model.gguf dist/skript-format-model.gguf.sha256 \
             --title "Skript ${GITHUB_REF_NAME}" \
-            --notes "Linux x86_64 release. The offline INT8 model is bundled in the archive. See MODEL-LICENSE.md for model terms."
+            --notes "Linux x86_64 release. Includes the offline speech model and a separately checksummed 1.1 GB local text-formatting model. See MODEL-LICENSE.md for model terms."

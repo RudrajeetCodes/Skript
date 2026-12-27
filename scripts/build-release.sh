@@ -8,10 +8,19 @@ OUTPUT_DIR="${ROOT_DIR}/dist"
 PACKAGE_DIR="${STAGING_DIR}/${PACKAGE_NAME}"
 
 MODEL_DIR="${ROOT_DIR}/models/hinglish/ct2/int8"
-MODEL_REPO="abhishekgautamm/whisper-base-hinglish"
-MODEL_REVISION="c780320f133e2dffccaa95275716506ec3441e89"
-MODEL_SOURCE="https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/ct2/int8"
+MODEL_REPO="jatinbishla/whisper-small-hinglish-lora"
+MODEL_REVISION="4ded303944e89fdbef02c8b3b3dafc9afe818bba"
+MODEL_SOURCE="https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/ct2-int8"
+MODEL_BIN_SHA256="d07cf37cbf6411bd7dd4d7f750303528656eca43bedace6fff93a77a49d3531b"
 EXTENSION_DIR="${ROOT_DIR}/packaging/gnome-extension/skript-overlay@local"
+FORMATTER_MODEL_DIR="${ROOT_DIR}/models/formatter"
+FORMATTER_MODEL_FILE="qwen2.5-1.5b-instruct-q4_k_m.gguf"
+FORMATTER_ASSET="skript-format-model.gguf"
+FORMATTER_REPO="Qwen/Qwen2.5-1.5B-Instruct-GGUF"
+FORMATTER_REVISION="91cad51170dc346986eccefdc2dd33a9da36ead9"
+FORMATTER_SOURCE="https://huggingface.co/${FORMATTER_REPO}/resolve/${FORMATTER_REVISION}/${FORMATTER_MODEL_FILE}"
+# SHA-256 for this pinned upstream artifact; checked against downloaded bytes.
+FORMATTER_SHA256="6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
 
 log() {
     printf '\033[1;32m[Skript Release]\033[0m %s\n' "$*"
@@ -49,8 +58,17 @@ log "Validating project files..."
 [[ -f "${ROOT_DIR}/worker/main.py" ]] ||
     fail "Python worker missing."
 
+[[ -f "${ROOT_DIR}/worker/text_formatter.py" ]] ||
+    fail "Text formatter missing."
+
+[[ -f "${ROOT_DIR}/worker/requirements.txt" ]] ||
+    fail "Python requirements missing."
+
 [[ -f "${ROOT_DIR}/MODEL-LICENSE.md" ]] ||
     fail "Model license missing."
+
+[[ -s "${ROOT_DIR}/licenses/QWEN-APACHE-2.0.txt" ]] ||
+    fail "Pinned Qwen Apache license text missing."
 
 [[ -s "${ROOT_DIR}/LICENSE" ]] ||
     fail "Project LICENSE is empty. Resolve project licensing before release."
@@ -65,6 +83,25 @@ model_complete=1
 for file in "${required_model_files[@]}"; do
     [[ -s "${MODEL_DIR}/${file}" ]] || model_complete=0
 done
+
+mkdir -p "$FORMATTER_MODEL_DIR"
+FORMATTER_LOCAL="${FORMATTER_MODEL_DIR}/${FORMATTER_MODEL_FILE}"
+if [[ ! -s "$FORMATTER_LOCAL" ]] ||
+   [[ "$(sha256sum "$FORMATTER_LOCAL" | awk '{print $1}')" != "$FORMATTER_SHA256" ]]; then
+    log "Fetching pinned Qwen2.5 Q4_K_M formatter model (about 1.1 GB)..."
+    curl -fL --retry 5 --retry-all-errors --speed-time 60 --speed-limit 100000 \
+        -C - "$FORMATTER_SOURCE" -o "${FORMATTER_LOCAL}.download"
+    [[ "$(stat -c %s "${FORMATTER_LOCAL}.download")" == 1117320736 ]] ||
+        fail "Formatter model size does not match the pinned upstream artifact."
+    [[ "$(sha256sum "${FORMATTER_LOCAL}.download" | awk '{print $1}')" == "$FORMATTER_SHA256" ]] ||
+        fail "Formatter model SHA256 does not match the pinned upstream artifact."
+    mv "${FORMATTER_LOCAL}.download" "$FORMATTER_LOCAL"
+fi
+
+[[ "$(stat -c %s "$FORMATTER_LOCAL")" == 1117320736 ]] ||
+    fail "Formatter model is incomplete."
+[[ "$(sha256sum "$FORMATTER_LOCAL" | awk '{print $1}')" == "$FORMATTER_SHA256" ]] ||
+    fail "Formatter model SHA256 verification failed."
 
 if [[ "$model_complete" == 0 ]]; then
     log "Fetching pinned CTranslate2 INT8 model (${MODEL_REPO}@${MODEL_REVISION})..."
@@ -81,6 +118,8 @@ for file in "${required_model_files[@]}"; do
     [[ -s "${MODEL_DIR}/${file}" ]] ||
         fail "Required model file missing or empty: ${MODEL_DIR}/${file}. Provide the pinned CTranslate2 model files."
 done
+[[ "$(sha256sum "${MODEL_DIR}/model.bin" | awk '{print $1}')" == "$MODEL_BIN_SHA256" ]] ||
+    fail "Pinned Whisper-small model checksum verification failed."
 
 log "Building Rust application..."
 
@@ -98,6 +137,7 @@ mkdir -p \
     "${PACKAGE_DIR}/bin" \
     "${PACKAGE_DIR}/worker" \
     "${PACKAGE_DIR}/models/hinglish/ct2/int8" \
+    "${PACKAGE_DIR}/models/formatter" \
     "${PACKAGE_DIR}/gnome-extension/skript-overlay@local"
 
 cp "${ROOT_DIR}/target/release/skript" \
@@ -105,8 +145,14 @@ cp "${ROOT_DIR}/target/release/skript" \
 
 cp "${ROOT_DIR}/worker/main.py" \
     "${PACKAGE_DIR}/worker/"
+cp "${ROOT_DIR}/worker/text_formatter.py" \
+    "${PACKAGE_DIR}/worker/"
+cp "${ROOT_DIR}/worker/requirements.txt" \
+    "${PACKAGE_DIR}/worker/"
 
 cp "${ROOT_DIR}/MODEL-LICENSE.md" "${PACKAGE_DIR}/"
+cp "${ROOT_DIR}/licenses/QWEN-APACHE-2.0.txt" \
+    "${PACKAGE_DIR}/models/formatter/LICENSE"
 cp "${ROOT_DIR}/LICENSE" "${PACKAGE_DIR}/"
 cp "${ROOT_DIR}/README.md" "${PACKAGE_DIR}/"
 
@@ -134,6 +180,8 @@ done
 [[ -f "${PACKAGE_DIR}/README.md" ]] || fail "Packaged README missing."
 [[ -f "${PACKAGE_DIR}/worker/main.py" ]] ||
     fail "Packaged Python worker missing."
+[[ -f "${PACKAGE_DIR}/worker/text_formatter.py" ]] ||
+    fail "Packaged text formatter missing."
 
 log "Preparing output directory..."
 
@@ -170,11 +218,20 @@ grep -Fq "${PACKAGE_NAME}/bin/skript" "$ARCHIVE_LIST" ||
 grep -Fq "${PACKAGE_NAME}/worker/main.py" "$ARCHIVE_LIST" ||
     fail "Archive is missing the Python worker."
 
+grep -Fq "${PACKAGE_NAME}/worker/text_formatter.py" "$ARCHIVE_LIST" ||
+    fail "Archive is missing the text formatter."
+
+grep -Fq "${PACKAGE_NAME}/worker/requirements.txt" "$ARCHIVE_LIST" ||
+    fail "Archive is missing Python requirements."
+
 grep -Fq "${PACKAGE_NAME}/LICENSE" "$ARCHIVE_LIST" ||
     fail "Archive is missing the project license."
 
 grep -Fq "${PACKAGE_NAME}/MODEL-LICENSE.md" "$ARCHIVE_LIST" ||
     fail "Archive is missing the model license."
+
+grep -Fq "${PACKAGE_NAME}/models/formatter/LICENSE" "$ARCHIVE_LIST" ||
+    fail "Archive is missing the Qwen model's Apache license text."
 
 log "Generating SHA256 checksum..."
 
@@ -182,6 +239,15 @@ log "Generating SHA256 checksum..."
     cd "$OUTPUT_DIR"
     sha256sum "${PACKAGE_NAME}.tar.gz" \
         > "${PACKAGE_NAME}.tar.gz.sha256"
+)
+
+log "Preparing separately downloadable formatter model asset..."
+cp -L "$FORMATTER_LOCAL" "${OUTPUT_DIR}/${FORMATTER_ASSET}"
+(
+    cd "$OUTPUT_DIR"
+    printf '%s  %s\n' "$FORMATTER_SHA256" "$FORMATTER_ASSET" \
+        > "${FORMATTER_ASSET}.sha256"
+    sha256sum -c "${FORMATTER_ASSET}.sha256"
 )
 
 log "Verifying SHA256 checksum..."
@@ -194,7 +260,8 @@ log "Verifying SHA256 checksum..."
 log "Release package created successfully."
 
 printf '\n'
-ls -lh "$ARCHIVE" "$CHECKSUM"
+ls -lh "$ARCHIVE" "$CHECKSUM" \
+    "${OUTPUT_DIR}/${FORMATTER_ASSET}" "${OUTPUT_DIR}/${FORMATTER_ASSET}.sha256"
 
 printf '\n'
 log "Package contents:"

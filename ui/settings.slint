@@ -719,7 +719,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 T {
-                    text: "AI cleanup and formatting · Coming soon";
+                    text: "On-device punctuation and cleanup · English + Hinglish";
                     s: 18;
                     color: #323b60;
                     x: 97 * S.u;
@@ -729,8 +729,12 @@ export component SettingsWindow inherits Window {
                 Toggle {
                     x: 926 * S.u;
                     y: 25 * S.u;
-                    checked: false;
-                    disabled: true;
+                    checked: root.processing;
+                    disabled: false;
+                    toggled(checked) => {
+                        root.processing = checked;
+                        root.processing-toggled(checked);
+                    }
                 }
             }
 

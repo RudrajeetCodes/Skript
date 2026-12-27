@@ -13,6 +13,9 @@ DESKTOP="${HOME}/.local/share/applications"
 DESKTOP_FILE="${DESKTOP}/${APP_ID}.desktop"
 EXT="${HOME}/.local/share/gnome-shell/extensions/${APP}"
 URL="https://github.com/RudrajeetCodes/Skript/releases/latest/download/${PKG}.tar.gz"
+RELEASE_BASE="https://github.com/RudrajeetCodes/Skript/releases/latest/download"
+FORMATTER_ASSET="skript-format-model.gguf"
+FORMATTER_FILENAME="qwen2.5-1.5b-instruct-q4_k_m.gguf"
 
 TMP="$(mktemp -d)"
 SNAP=""
@@ -33,7 +36,7 @@ restore() {
     rm -rf -- "$target"
     if [[ -e "$backup" || -L "$backup" ]]; then
         mkdir -p "$(dirname "$target")"
-        cp -a "$backup" "$target"
+        mv "$backup" "$target"
     fi
 }
 
@@ -86,10 +89,19 @@ if [[ -n "${1:-}" ]]; then
         die "Archive and matching .sha256 file required."
     cp "$SOURCE" "$ARCHIVE"
     cp "${SOURCE}.sha256" "$CHECKSUM"
+    RELEASE_BASE="$(dirname "$SOURCE")"
+    [[ -s "${RELEASE_BASE}/${FORMATTER_ASSET}" && -s "${RELEASE_BASE}/${FORMATTER_ASSET}.sha256" ]] ||
+        die "Local archive install requires the matching formatter model and .sha256 beside the archive."
 else
     log "Downloading release..."
-    curl -fLsS --retry 3 "$URL" -o "$ARCHIVE"
-    curl -fLsS --retry 3 "${URL}.sha256" -o "$CHECKSUM"
+    # Resolve latest exactly once, then fetch every asset from that immutable
+    # release URL so a publication during install cannot mix versions.
+    ARCHIVE_URL="$(curl -sS -o /dev/null -w '%{redirect_url}' "$URL")"
+    [[ "$ARCHIVE_URL" =~ ^https://github\.com/RudrajeetCodes/Skript/releases/download/[^/]+/${PKG}\.tar\.gz$ ]] ||
+        die "Could not resolve the latest release archive URL."
+    RELEASE_BASE="${ARCHIVE_URL%/*}"
+    curl -fLsS --retry 3 "$ARCHIVE_URL" -o "$ARCHIVE"
+    curl -fLsS --retry 3 "${ARCHIVE_URL}.sha256" -o "$CHECKSUM"
 fi
 
 (cd "$TMP" && sha256sum -c "${PKG}.tar.gz.sha256") ||
@@ -103,6 +115,9 @@ PACKAGE="${TMP}/extract/${PKG}"
 [[ -f "${PACKAGE}/worker/main.py" ]] || die "Worker missing."
 [[ -f "${PACKAGE}/LICENSE" ]] || die "LICENSE missing."
 [[ -f "${PACKAGE}/MODEL-LICENSE.md" ]] || die "Model license missing."
+[[ -f "${PACKAGE}/worker/text_formatter.py" ]] || die "Text formatter missing."
+[[ -f "${PACKAGE}/worker/requirements.txt" ]] || die "Python requirements missing."
+[[ -s "${PACKAGE}/models/formatter/LICENSE" ]] || die "Qwen model license text missing."
 [[ -f "${PACKAGE}/gnome-extension/${APP}/extension.js" ]] ||
     die "GNOME extension missing."
 
@@ -111,10 +126,41 @@ for f in "${MODELS[@]}"; do
     [[ -s "${MODEL}/${f}" ]] || die "Model file missing: $f"
 done
 
+FORMATTER_STAGE="${TMP}/${FORMATTER_ASSET}"
+FORMATTER_CHECKSUM="${TMP}/${FORMATTER_ASSET}.sha256"
+if [[ -n "${SOURCE:-}" ]]; then
+    cp "${RELEASE_BASE}/${FORMATTER_ASSET}.sha256" "$FORMATTER_CHECKSUM"
+else
+    curl -fLsS --retry 3 "${RELEASE_BASE}/${FORMATTER_ASSET}.sha256" -o "$FORMATTER_CHECKSUM"
+fi
+FORMATTER_TARGET="${ROOT}/models/formatter/${FORMATTER_FILENAME}"
+FORMATTER_EXPECTED_SHA="$(awk 'NR == 1 { print $1 }' "$FORMATTER_CHECKSUM")"
+[[ "$FORMATTER_EXPECTED_SHA" =~ ^[[:xdigit:]]{64}$ ]] ||
+    die "Text formatter checksum file is invalid."
+FORMATTER_REUSE=0
+if [[ -s "$FORMATTER_TARGET" ]] &&
+   [[ "$(sha256sum "$FORMATTER_TARGET" | awk '{print $1}')" == "$FORMATTER_EXPECTED_SHA" ]]; then
+    FORMATTER_STAGE="$FORMATTER_TARGET"
+    FORMATTER_REUSE=1
+    log "Reusing verified local text formatter model."
+else
+    if [[ -n "${SOURCE:-}" ]]; then
+        cp "${RELEASE_BASE}/${FORMATTER_ASSET}" "$FORMATTER_STAGE"
+    else
+        log "Downloading the offline text formatter model (about 1.1 GB)..."
+        curl -fLsS --retry 5 --retry-all-errors --speed-time 60 --speed-limit 100000 \
+            -C - "${RELEASE_BASE}/${FORMATTER_ASSET}" -o "$FORMATTER_STAGE"
+    fi
+    (cd "$TMP" && sha256sum -c "${FORMATTER_ASSET}.sha256") ||
+        die "Text formatter model checksum verification failed."
+    [[ "$(stat -c %s "$FORMATTER_STAGE")" -ge 1000000000 ]] ||
+        die "Downloaded text formatter model is unexpectedly small."
+fi
+
 REUSE_VENV=0
 if [[ -x "${ROOT}/venv/bin/python" ]] &&
    "${ROOT}/venv/bin/python" -c \
-   "import faster_whisper; assert faster_whisper.__version__ == '1.2.1'; from faster_whisper import WhisperModel" \
+   "import faster_whisper; assert faster_whisper.__version__ == '1.2.1'; from faster_whisper import WhisperModel; import llama_cpp; assert llama_cpp.__version__ == '0.3.38'" \
    >/dev/null 2>&1; then
     REUSE_VENV=1
     log "Reusing existing Python environment."
@@ -122,9 +168,11 @@ else
     log "Preparing Python environment..."
     python3 -m venv "${TMP}/venv"
     "${TMP}/venv/bin/python" -m pip install --disable-pip-version-check \
-        "faster-whisper==1.2.1"
+        --only-binary=llama-cpp-python \
+        --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu \
+        -r "${PACKAGE}/worker/requirements.txt"
     "${TMP}/venv/bin/python" -c \
-        "from faster_whisper import WhisperModel" ||
+        "import faster_whisper, llama_cpp; assert faster_whisper.__version__ == '1.2.1'; assert llama_cpp.__version__ == '0.3.38'; from faster_whisper import WhisperModel" ||
         die "Python environment validation failed."
 fi
 
@@ -164,6 +212,8 @@ fi
 TARGETS=(
     "${ROOT}/bin/skript"
     "${ROOT}/worker/main.py"
+    "${ROOT}/worker/text_formatter.py"
+    "${ROOT}/models/formatter/LICENSE"
     "${ROOT}/LICENSE"
     "${ROOT}/MODEL-LICENSE.md"
     "${BIN}/skript"
@@ -174,6 +224,7 @@ TARGETS=(
 for f in "${MODELS[@]}"; do
     TARGETS+=("${ROOT}/models/hinglish/ct2/int8/${f}")
 done
+[[ "$FORMATTER_REUSE" == 1 ]] || TARGETS+=("${FORMATTER_TARGET}")
 [[ "$REUSE_VENV" == 1 ]] || TARGETS+=("${ROOT}/venv")
 
 SNAP="$(mktemp -d "${STATE}/transaction.XXXXXX")"
@@ -195,7 +246,13 @@ for target in "${TARGETS[@]}"; do
     fi
 
     if [[ -e "$target" || -L "$target" ]]; then
-        cp -a "$target" "${SNAP}/${hash}"
+        if [[ "$target" == "$FORMATTER_TARGET" ]]; then
+            # The formatter is a large single file. Move it into the rollback
+            # snapshot so an upgrade needs only one old-model copy.
+            mv "$target" "${SNAP}/${hash}"
+        else
+            cp -a "$target" "${SNAP}/${hash}"
+        fi
     else
         touch "${SNAP}/${hash}.absent"
     fi
@@ -203,10 +260,12 @@ for target in "${TARGETS[@]}"; do
 done
 
 log "Installing application..."
-mkdir -p "${ROOT}/bin" "${ROOT}/worker" "${ROOT}/models/hinglish/ct2/int8"
+mkdir -p "${ROOT}/bin" "${ROOT}/worker" "${ROOT}/models/hinglish/ct2/int8" "${ROOT}/models/formatter"
 
 install -m 755 "${PACKAGE}/bin/skript" "${ROOT}/bin/skript"
 install -m 644 "${PACKAGE}/worker/main.py" "${ROOT}/worker/main.py"
+install -m 644 "${PACKAGE}/worker/text_formatter.py" "${ROOT}/worker/text_formatter.py"
+install -m 644 "${PACKAGE}/models/formatter/LICENSE" "${ROOT}/models/formatter/LICENSE"
 install -m 644 "${PACKAGE}/LICENSE" "${ROOT}/LICENSE"
 install -m 644 "${PACKAGE}/MODEL-LICENSE.md" "${ROOT}/MODEL-LICENSE.md"
 
@@ -218,6 +277,12 @@ for f in "${MODELS[@]}"; do
         install -m 644 "${MODEL}/${f}" "$target"
     fi
 done
+
+if [[ "$FORMATTER_REUSE" == 1 ]]; then
+    log "Reusing installed local text formatter model."
+else
+    install -m 644 "$FORMATTER_STAGE" "$FORMATTER_TARGET"
+fi
 
 if [[ "$REUSE_VENV" == 0 ]]; then
     rm -rf "${ROOT}/venv"
@@ -252,7 +317,7 @@ cp -a "${PACKAGE}/gnome-extension/${APP}/." "$EXT_STAGE/"
 rm -rf "$EXT"
 mv "$EXT_STAGE" "$EXT"
 
-"${ROOT}/venv/bin/python" -c "from faster_whisper import WhisperModel" ||
+"${ROOT}/venv/bin/python" -c "import faster_whisper, llama_cpp; assert faster_whisper.__version__ == '1.2.1'; assert llama_cpp.__version__ == '0.3.38'; from faster_whisper import WhisperModel" ||
     die "Installed Python environment failed validation."
 
 [[ -x "${ROOT}/bin/skript" ]] || die "Installed binary validation failed."

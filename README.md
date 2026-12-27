@@ -12,6 +12,7 @@ Skript is a lightweight, privacy-first, offline voice-to-text utility for Linux.
 - Minimal GNOME recording overlay
 - Automatic text insertion
 - CPU-based INT8 inference
+- Optional on-device punctuation and light transcript cleanup
 
 ## Requirements
 
@@ -38,7 +39,13 @@ The installer automatically:
 - Installs required system dependencies.
 - Sets up the local Python environment.
 - Installs the offline speech recognition model.
+- Downloads and verifies the 1.1 GB Qwen GGUF text-formatting model.
 - Configures the GNOME extension and ydotool.
+
+The formatter adds about 1.04 GiB of model storage and is installed to
+`~/.local/share/skript/models/formatter/`. The larger initial download is
+verified with its published SHA256 file. The model is kept locally for offline
+inference. You can turn formatting off in Settings → General.
 
 ### Launch
 
@@ -65,9 +72,14 @@ Skript processes speech locally on your machine.
 - No voice uploads.
 - No account required.
 - Audio stays on your machine.
-- English and Hinglish recognition currently use the bundled Hinglish model with English decoding; a separate English model is not bundled.
+- English and Hinglish recognition use the bundled Whisper-small Hinglish model with automatic language detection. Hindi/Hinglish text is intended to remain in Roman Hindi (Latin letters); there is no separate English model.
 
 Internet access is required for the initial installation. Once installed, speech recognition works offline.
+The local formatter also runs offline after its model has been installed. If it
+is unavailable, disabled, times out, or returns invalid text, Skript inserts
+the original ASR transcript. The formatter is prompted to preserve Hinglish
+code-switching in Roman Hindi and never translate it; its Hinglish quality still depends on
+the spoken sample and is not guaranteed by the model's multilingual label.
 
 ## Technology
 
@@ -75,6 +87,7 @@ Internet access is required for the initial installation. Once installed, speech
 - Python
 - faster-whisper
 - CTranslate2
+- llama.cpp through `llama-cpp-python` (CPU backend)
 - GNOME Shell
 - ydotool
 - wl-clipboard
@@ -91,7 +104,7 @@ Use the `uninstall.sh` script from the project repository:
 
 Skript is licensed under the MIT License. See `LICENSE`.
 
-The release pipeline downloads the pinned `ct2/int8` conversion of `abhishekgautamm/whisper-base-hinglish` from revision `c780320f133e2dffccaa95275716506ec3441e89` and includes it in the release archive. The worker requires `config.json`, `model.bin`, `tokenizer.json`, `vocabulary.json`, and `preprocessor_config.json` in `models/hinglish/ct2/int8`. See `MODEL-LICENSE.md` and its upstream model card for model and training data terms.
+The release pipeline downloads the pinned CTranslate2 INT8 export of `jatinbishla/whisper-small-hinglish-lora` (revision `4ded303944e89fdbef02c8b3b3dafc9afe818bba`, about 245 MB) and includes it in the release archive. Whisper uses automatic language detection for English and mixed speech; formatter output is validated to use Roman Hindi. See `MODEL-LICENSE.md` for model and dataset attribution/licensing details. The text formatter remains a separate local model.
 
 ## Troubleshooting
 

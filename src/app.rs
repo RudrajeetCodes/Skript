@@ -48,6 +48,7 @@ pub fn run_settings(
 
     ui.set_microphone(SharedString::from(selected_microphone));
     ui.set_keybind(SharedString::from(selected_keybind));
+    ui.set_processing(crate::config::load_processing());
 
     // Microphone selection.
     ui.on_microphone_selected(|microphone| {
@@ -55,6 +56,17 @@ pub fn run_settings(
             eprintln!("[Skript] Could not save microphone: {error}");
         } else {
             println!("[Skript] Microphone saved: {microphone}");
+        }
+    });
+
+    ui.on_processing_toggled(|enabled| {
+        if let Err(error) = crate::config::save_processing(enabled) {
+            eprintln!("[Skript] Could not save local formatting setting: {error}");
+        } else {
+            println!(
+                "[Skript] Local AI formatting {}.",
+                if enabled { "enabled" } else { "disabled" }
+            );
         }
     });
 

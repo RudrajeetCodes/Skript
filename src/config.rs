@@ -9,6 +9,7 @@ const CONFIG_FILE: &str = "config.json";
 
 const DEFAULT_MICROPHONE: &str = "Default Microphone";
 const DEFAULT_KEYBIND: &str = "<Control><Shift>l";
+const FORMATTER_MODEL: &str = "models/formatter/qwen2.5-1.5b-instruct-q4_k_m.gguf";
 
 fn config_path() -> PathBuf {
     let base_dir = env::var_os("XDG_CONFIG_HOME")
@@ -69,5 +70,18 @@ pub fn load_keybind() -> String {
 pub fn save_keybind(keybind: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut config = load_config();
     config["keybind"] = json!(keybind);
+    save_config(&config)
+}
+
+pub fn load_processing() -> bool {
+    load_config()
+        .get("processing")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+pub fn save_processing(enabled: bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut config = load_config();
+    config["processing"] = json!(enabled);
     save_config(&config)
 }

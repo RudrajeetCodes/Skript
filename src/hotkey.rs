@@ -546,7 +546,32 @@ pub async fn run_with_commands(
                                             "[Skript] TRANSCRIPTION: {text}"
                                         );
 
-                                        match crate::injector::inject_text(&text).await {
+                                        let insertion_text = if crate::config::load_processing() {
+                                            match asr_worker.format_text(&text).await {
+                                                Ok(formatted) if !formatted.trim().is_empty() => {
+                                                    println!(
+                                                        "[Skript] Local formatting completed."
+                                                    );
+                                                    formatted
+                                                }
+                                                Ok(_) => {
+                                                    eprintln!(
+                                                        "[Skript] Formatter returned empty text; using the original transcript."
+                                                    );
+                                                    text.clone()
+                                                }
+                                                Err(error) => {
+                                                    eprintln!(
+                                                        "[Skript] Formatting unavailable; using the original transcript: {error}"
+                                                    );
+                                                    text.clone()
+                                                }
+                                            }
+                                        } else {
+                                            text.clone()
+                                        };
+
+                                        match crate::injector::inject_text(&insertion_text).await {
                                             Ok(()) => true,
 
                                             Err(error) => {

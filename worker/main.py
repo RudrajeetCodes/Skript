@@ -14,6 +14,7 @@ os.environ["DO_NOT_TRACK"] = "1"
 
 import numpy as np
 from faster_whisper import WhisperModel
+from text_formatter import format_transcription, model_path, warm_formatter
 
 
 # Configuration
@@ -111,6 +112,21 @@ class ASRHandler(socketserver.StreamRequestHandler):
                     })
                     continue
 
+                if request_type == "FORMAT_TEXT":
+                    text = request.get("text")
+                    if not isinstance(text, str):
+                        self.respond({
+                            "status": "error",
+                            "message": "Formatter expected transcript text",
+                        })
+                        continue
+
+                    self.respond({
+                        "status": "ok",
+                        "text": format_transcription(text),
+                    })
+                    continue
+
                 if request_type != "TRANSCRIBE":
                     self.respond({
                         "status": "error",
@@ -183,9 +199,11 @@ class ASRHandler(socketserver.StreamRequestHandler):
                 # Load model only when first transcription arrives
                 recognizer = load_model()
 
+                # Let Whisper identify English-only speech while retaining
+                # code-switching for Hinglish. Formatter output is Roman Hindi.
                 segments, info = recognizer.transcribe(
                     audio,
-                    language="en",
+                    language=None,
                     beam_size=1,
                     without_timestamps=True,
                 )
@@ -245,6 +263,9 @@ def main():
             flush=True,
         )
         print("[ASR] No model loaded yet.", flush=True)
+
+        if os.environ.get("SKRIPT_FORMATTER_ENABLED") == "1" and model_path().is_file():
+            threading.Thread(target=warm_formatter, daemon=True).start()
 
         shutdown_started = threading.Event()
 

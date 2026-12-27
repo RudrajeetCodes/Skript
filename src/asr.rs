@@ -18,6 +18,7 @@ use tokio::{
 use crate::audio_processor::ProcessedAudio;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+const FORMAT_TIMEOUT: Duration = Duration::from_secs(45);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 type WorkerResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -157,6 +158,14 @@ impl AsrWorker {
         let mut child = Command::new(python_path)
             .arg(worker_script)
             .current_dir(data_dir)
+            .env(
+                "SKRIPT_FORMATTER_ENABLED",
+                if crate::config::load_processing() {
+                    "1"
+                } else {
+                    "0"
+                },
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
@@ -342,6 +351,77 @@ impl AsrWorker {
                 } else {
                     Err(first_error)
                 }
+            }
+        }
+    }
+
+    async fn send_format_request(&self, text: &str) -> WorkerResult<String> {
+        timeout(FORMAT_TIMEOUT, async {
+            let mut stream = UnixStream::connect(&self.socket_path).await?;
+            let request = json!({
+                "type": "FORMAT_TEXT",
+                "text": text,
+            });
+            let mut header = serde_json::to_vec(&request)?;
+            header.push(b'\n');
+            stream.write_all(&header).await?;
+            stream.flush().await?;
+
+            let mut reader = BufReader::new(stream);
+            let mut response = String::new();
+            reader.read_line(&mut response).await?;
+            if response.is_empty() {
+                return Err("Formatter worker closed the connection".into());
+            }
+            let result: Value = serde_json::from_str(&response)?;
+            if result["status"] != "ok" {
+                let message = result["message"].as_str().unwrap_or("Formatter failed");
+                return Err(message.to_owned().into());
+            }
+            Ok(result["text"].as_str().unwrap_or("").to_owned())
+        })
+        .await
+        .map_err(|_| -> Box<dyn Error + Send + Sync> {
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "Local formatter timed out",
+            ))
+        })?
+    }
+
+    /// Format an already-retained ASR transcript. Failure is returned to the
+    /// caller so it can inject the original transcript without data loss.
+    pub async fn format_text(&self, text: &str) -> WorkerResult<String> {
+        if text.trim().is_empty() {
+            return Ok(String::new());
+        }
+
+        let mut child = self.child.lock().await;
+        self.ensure_running(&mut child).await?;
+        match self.send_format_request(text).await {
+            Ok(formatted) => Ok(formatted),
+            Err(error) => {
+                let timed_out = error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|value| value.kind() == std::io::ErrorKind::TimedOut);
+                if timed_out {
+                    eprintln!("[Skript] Local formatter timed out; restarting worker.");
+                    Self::terminate_worker(&mut child).await;
+                    match Self::spawn_worker(
+                        &self.socket_path,
+                        &self.worker_script,
+                        &self.data_dir,
+                        &self.python_path,
+                    )
+                    .await
+                    {
+                        Ok(restarted) => *child = restarted,
+                        Err(restart_error) => {
+                            eprintln!("[Skript] Worker restart failed: {restart_error}");
+                        }
+                    }
+                }
+                Err(error)
             }
         }
     }

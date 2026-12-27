@@ -28,6 +28,7 @@ allowed_target() {
     case "$1" in
         "${ROOT}/bin/skript" | \
         "${ROOT}/worker/main.py" | \
+        "${ROOT}/worker/text_formatter.py" | \
         "${ROOT}/LICENSE" | \
         "${ROOT}/MODEL-LICENSE.md" | \
         "${ROOT}/venv" | \
@@ -42,6 +43,12 @@ allowed_target() {
         "${ROOT}/models/hinglish/ct2/int8/tokenizer.json" | \
         "${ROOT}/models/hinglish/ct2/int8/vocabulary.json" | \
         "${ROOT}/models/hinglish/ct2/int8/preprocessor_config.json" )
+            return 0
+            ;;
+        "${ROOT}/models/formatter/qwen2.5-1.5b-instruct-q4_k_m.gguf" )
+            return 0
+            ;;
+        "${ROOT}/models/formatter/LICENSE" )
             return 0
             ;;
         *)
@@ -112,6 +119,7 @@ fi
 rmdir "${ROOT}/bin" 2>/dev/null || true
 rmdir "${ROOT}/worker" 2>/dev/null || true
 rmdir "${ROOT}/models/hinglish/ct2/int8" 2>/dev/null || true
+rmdir "${ROOT}/models/formatter" 2>/dev/null || true
 rmdir "${ROOT}/models/hinglish/ct2" 2>/dev/null || true
 rmdir "${ROOT}/models/hinglish" 2>/dev/null || true
 rmdir "${ROOT}/models" 2>/dev/null || true
