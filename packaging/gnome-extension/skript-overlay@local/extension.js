@@ -24,6 +24,7 @@ export default class SkriptOverlay extends Extension {
         this._monitorChangedId = null;
         this._watchdogId = null;
         this._resultTimeoutId = null;
+        this._safetyTimeoutId = null;
 
         this._lastHeartbeat = 0;
 
@@ -297,6 +298,8 @@ export default class SkriptOverlay extends Extension {
             this._pill.set_position(centerX - 78, y);
         }
 
+        this._clearSafetyTimeout();
+        this._clearResultTimeout();
         this._animationState = 'processing';
 
         for (const bar of this._bars) {
@@ -349,6 +352,7 @@ export default class SkriptOverlay extends Extension {
         );
 
         this._clearResultTimeout();
+        this._clearSafetyTimeout();
         this._pill.remove_all_transitions();
         this._ball.remove_all_transitions();
         this._resultIcon.remove_all_transitions();
@@ -377,6 +381,16 @@ export default class SkriptOverlay extends Extension {
 
         for (const bar of this._bars)
             bar.opacity = 0;
+
+        this._armSafetyTimeout(1400, () => {
+            if (
+                this._animationState === 'rising' ||
+                this._animationState === 'expanding'
+            ) {
+                log('[Skript] Overlay expand fallback');
+                this._forceRecordingVisible();
+            }
+        });
 
         this._ball.ease({
             translation_y: 0,
@@ -448,6 +462,8 @@ export default class SkriptOverlay extends Extension {
         if (this._animationState !== 'processing')
             this._showProcessing();
 
+        this._clearResultTimeout();
+        this._clearSafetyTimeout();
         this._animationState = 'result';
 
         for (const dot of this._dots)
@@ -468,6 +484,16 @@ export default class SkriptOverlay extends Extension {
         const y = Math.round(
             monitor.y + monitor.height - 48 - 24
         );
+
+        this._armSafetyTimeout(2600, () => {
+            if (
+                this._animationState === 'result' ||
+                this._animationState === 'falling'
+            ) {
+                log('[Skript] Overlay result hide fallback');
+                this._hideImmediately();
+            }
+        });
 
         this._pill.ease({
             width: 48,
@@ -727,6 +753,64 @@ export default class SkriptOverlay extends Extension {
         this._resultTimeoutId = null;
     }
 
+    _clearSafetyTimeout() {
+        if (this._safetyTimeoutId === null)
+            return;
+
+        GLib.Source.remove(this._safetyTimeoutId);
+        this._safetyTimeoutId = null;
+    }
+
+    _armSafetyTimeout(ms, callback) {
+        this._clearSafetyTimeout();
+        this._safetyTimeoutId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT,
+            ms,
+            () => {
+                this._safetyTimeoutId = null;
+
+                if (!this._stopping)
+                    callback();
+
+                return GLib.SOURCE_REMOVE;
+            }
+        );
+    }
+
+    _forceRecordingVisible() {
+        if (!this._pill || !this._ball || this._stopping)
+            return;
+
+        const monitor = Main.layoutManager.primaryMonitor;
+
+        if (!monitor)
+            return;
+
+        const centerX = Math.round(monitor.x + monitor.width / 2);
+        const y = Math.round(monitor.y + monitor.height - 48 - 24);
+
+        this._pill.remove_all_transitions();
+        this._ball.remove_all_transitions();
+
+        this._ball.visible = false;
+        this._ball.opacity = 0;
+        this._ball.translation_y = 0;
+
+        this._pill.visible = true;
+        this._pill.opacity = 255;
+        this._pill.width = 156;
+        this._pill.translation_y = 0;
+        this._pill.set_position(centerX - 78, y);
+
+        this._animationState = 'visible';
+
+        for (const bar of this._bars)
+            bar.opacity = 255;
+
+        for (const dot of this._dots)
+            dot.opacity = 0;
+    }
+
     // ----------------------------------------
     // HIDE OVERLAY IMMEDIATELY
     // ----------------------------------------
@@ -736,6 +820,7 @@ export default class SkriptOverlay extends Extension {
             return;
 
         this._clearResultTimeout();
+        this._clearSafetyTimeout();
 
         // Cancel active animations before hiding.
         this._pill.remove_all_transitions();

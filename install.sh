@@ -11,6 +11,8 @@ MANIFEST="${STATE}/manifest"
 BIN="${HOME}/.local/bin"
 DESKTOP="${HOME}/.local/share/applications"
 DESKTOP_FILE="${DESKTOP}/${APP_ID}.desktop"
+ICON_DIR="${HOME}/.local/share/icons/hicolor/256x256/apps"
+ICON_FILE="${ICON_DIR}/${APP_ID}.png"
 EXT="${HOME}/.local/share/gnome-shell/extensions/${APP}"
 URL="https://github.com/RudrajeetCodes/Skript/releases/latest/download/${PKG}.tar.gz"
 RELEASE_BASE="https://github.com/RudrajeetCodes/Skript/releases/latest/download"
@@ -169,6 +171,7 @@ PACKAGE="${TMP}/extract/${PKG}"
 [[ -f "${PACKAGE}/worker/main.py" ]] || die "Worker missing."
 [[ -f "${PACKAGE}/LICENSE" ]] || die "LICENSE missing."
 [[ -f "${PACKAGE}/MODEL-LICENSE.md" ]] || die "Model license missing."
+[[ -s "${PACKAGE}/assets/icon.png" ]] || die "Application icon missing."
 [[ -f "${PACKAGE}/worker/text_formatter.py" ]] || die "Text formatter missing."
 [[ -f "${PACKAGE}/worker/requirements.txt" ]] || die "Python requirements missing."
 [[ -s "${PACKAGE}/models/formatter/LICENSE" ]] || die "Qwen model license text missing."
@@ -283,6 +286,7 @@ TARGETS=(
     "${BIN}/skript"
     "${DESKTOP}/skript.desktop"
     "${DESKTOP}/${APP_ID}.desktop"
+    "${ICON_FILE}"
     "$EXT"
 )
 for f in "${MODELS[@]}"; do
@@ -324,7 +328,7 @@ for target in "${TARGETS[@]}"; do
 done
 
 log "Installing application..."
-mkdir -p "${ROOT}/bin" "${ROOT}/worker" "${ROOT}/models/hinglish/ct2/int8" "${ROOT}/models/formatter"
+mkdir -p "${ROOT}/bin" "${ROOT}/worker" "${ROOT}/models/hinglish/ct2/int8" "${ROOT}/models/formatter" "${ICON_DIR}"
 
 install -m 755 "${PACKAGE}/bin/skript" "${ROOT}/bin/skript"
 install -m 644 "${PACKAGE}/worker/main.py" "${ROOT}/worker/main.py"
@@ -332,6 +336,7 @@ install -m 644 "${PACKAGE}/worker/text_formatter.py" "${ROOT}/worker/text_format
 install -m 644 "${PACKAGE}/models/formatter/LICENSE" "${ROOT}/models/formatter/LICENSE"
 install -m 644 "${PACKAGE}/LICENSE" "${ROOT}/LICENSE"
 install -m 644 "${PACKAGE}/MODEL-LICENSE.md" "${ROOT}/MODEL-LICENSE.md"
+install -m 644 "${PACKAGE}/assets/icon.png" "${ICON_FILE}"
 
 for f in "${MODELS[@]}"; do
     target="${ROOT}/models/hinglish/ct2/int8/${f}"
@@ -366,6 +371,7 @@ cat > "$DESKTOP_FILE" <<DESKTOP_ENTRY
 Name=Skript
 Comment=Offline voice-to-text
 Exec=${BIN}/skript
+Icon=${APP_ID}
 Terminal=false
 Type=Application
 Categories=Utility;Accessibility;

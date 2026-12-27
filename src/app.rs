@@ -18,6 +18,7 @@ pub fn run_settings(
     ui_events: Receiver<UiEvent>,
 ) -> Result<(), slint::PlatformError> {
     let ui = SettingsWindow::new()?;
+    let _ = slint::set_xdg_app_id("io.github.rudrajeetcodes.skript");
 
     // Collect system information.
     let system_info = crate::system_info::collect();

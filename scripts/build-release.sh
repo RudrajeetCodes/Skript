@@ -74,6 +74,9 @@ log "Validating project files..."
 [[ -f "${ROOT_DIR}/MODEL-LICENSE.md" ]] ||
     fail "Model license missing."
 
+[[ -s "${ROOT_DIR}/assets/icon.png" ]] ||
+    fail "Application icon missing."
+
 [[ -s "${ROOT_DIR}/licenses/QWEN-APACHE-2.0.txt" ]] ||
     fail "Pinned Qwen Apache license text missing."
 
@@ -151,6 +154,7 @@ mkdir -p \
     "${PACKAGE_DIR}/worker" \
     "${PACKAGE_DIR}/models/hinglish/ct2/int8" \
     "${PACKAGE_DIR}/models/formatter" \
+    "${PACKAGE_DIR}/assets" \
     "${PACKAGE_DIR}/gnome-extension/skript-overlay@local"
 
 cp "${ROOT_DIR}/target/release/skript" \
@@ -168,6 +172,7 @@ cp "${ROOT_DIR}/licenses/QWEN-APACHE-2.0.txt" \
     "${PACKAGE_DIR}/models/formatter/LICENSE"
 cp "${ROOT_DIR}/LICENSE" "${PACKAGE_DIR}/"
 cp "${ROOT_DIR}/README.md" "${PACKAGE_DIR}/"
+cp "${ROOT_DIR}/assets/icon.png" "${PACKAGE_DIR}/assets/"
 
 cp -a "${EXTENSION_DIR}/." \
     "${PACKAGE_DIR}/gnome-extension/skript-overlay@local/"
@@ -195,6 +200,9 @@ done
     fail "Packaged Python worker missing."
 [[ -f "${PACKAGE_DIR}/worker/text_formatter.py" ]] ||
     fail "Packaged text formatter missing."
+
+[[ -s "${PACKAGE_DIR}/assets/icon.png" ]] ||
+    fail "Packaged application icon missing."
 
 log "Preparing output directory..."
 

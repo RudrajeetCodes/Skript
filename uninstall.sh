@@ -35,6 +35,7 @@ allowed_target() {
         "${BIN}/skript" | \
         "${DESKTOP}/skript.desktop" | \
         "${DESKTOP}/io.github.rudrajeetcodes.skript.desktop" | \
+        "${HOME}/.local/share/icons/hicolor/256x256/apps/io.github.rudrajeetcodes.skript.png" | \
         "${HOME}/.local/share/gnome-shell/extensions/${APP}" )
             return 0
             ;;
@@ -123,6 +124,9 @@ rmdir "${ROOT}/models/formatter" 2>/dev/null || true
 rmdir "${ROOT}/models/hinglish/ct2" 2>/dev/null || true
 rmdir "${ROOT}/models/hinglish" 2>/dev/null || true
 rmdir "${ROOT}/models" 2>/dev/null || true
+rmdir "${HOME}/.local/share/icons/hicolor/256x256/apps" 2>/dev/null || true
+rmdir "${HOME}/.local/share/icons/hicolor/256x256" 2>/dev/null || true
+rmdir "${HOME}/.local/share/icons/hicolor" 2>/dev/null || true
 
 rm -rf -- "$STATE"
 
