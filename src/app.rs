@@ -1,6 +1,7 @@
 slint::include_modules!();
 
 use slint::{ModelRc, SharedString, Timer, TimerMode, VecModel};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -37,13 +38,24 @@ pub fn run_settings(
 
     // Load saved configuration. The portal's actual trigger description will
     // replace this initial value once the backend finishes registering.
-    let selected_microphone = crate::config::load_microphone();
+    let configured_microphone = crate::config::load_microphone();
     let selected_keybind = crate::config::load_keybind();
 
-    let mut microphone_names = crate::audio::input_device_names();
-    if !microphone_names.iter().any(|name| name == &selected_microphone) {
-        microphone_names.push(selected_microphone.clone());
+    let microphone_names = crate::audio::input_device_names();
+    let selected_microphone = if microphone_names.contains(&configured_microphone) {
+        configured_microphone.clone()
+    } else {
+        crate::audio::default_input_device_name()
+            .filter(|name| microphone_names.contains(name))
+            .or_else(|| microphone_names.first().cloned())
+            .unwrap_or_else(|| configured_microphone.clone())
+    };
+    if selected_microphone != configured_microphone {
+        if let Err(error) = crate::config::save_microphone(&selected_microphone) {
+            eprintln!("[Skript] Could not save microphone: {error}");
+        }
     }
+    let known_microphones = Rc::new(RefCell::new(microphone_names.clone()));
     let microphones = microphone_names.into_iter().map(SharedString::from).collect::<Vec<_>>();
 
     ui.set_microphones(ModelRc::from(Rc::new(VecModel::from(microphones))));
@@ -51,6 +63,39 @@ pub fn run_settings(
     ui.set_microphone(SharedString::from(selected_microphone));
     ui.set_keybind(SharedString::from(selected_keybind));
     ui.set_processing(crate::config::load_processing());
+
+    // Refresh the microphone list while Settings is open so newly plugged
+    // microphones appear without restarting Skript.
+    let weak = ui.as_weak();
+    let microphone_timer = Timer::default();
+    microphone_timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
+        let latest = crate::audio::input_device_names();
+        if latest.is_empty() || *known_microphones.borrow() == latest {
+            return;
+        }
+        *known_microphones.borrow_mut() = latest.clone();
+
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let current = ui.get_microphone().to_string();
+        let selected = if latest.iter().any(|name| name == &current) {
+            current.clone()
+        } else {
+            crate::audio::default_input_device_name()
+                .filter(|name| latest.iter().any(|available| available == name))
+                .or_else(|| latest.first().cloned())
+                .unwrap_or_else(|| current.clone())
+        };
+        let microphones = latest.into_iter().map(SharedString::from).collect::<Vec<_>>();
+        ui.set_microphones(ModelRc::from(Rc::new(VecModel::from(microphones))));
+        if selected != current {
+            ui.set_microphone(SharedString::from(selected.clone()));
+            if let Err(error) = crate::config::save_microphone(&selected) {
+                eprintln!("[Skript] Could not save microphone: {error}");
+            }
+        }
+    });
 
     // Microphone selection.
     ui.on_microphone_selected(|microphone| {
@@ -139,6 +184,22 @@ pub fn run_settings(
                     if let Some(ui) = weak.upgrade() {
                         ui.set_update_version(SharedString::from(version));
                         ui.set_show_update(true);
+                    }
+                }
+                UiEvent::StatusChanged { kind, detail } => {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_status_kind(SharedString::from(kind.as_str()));
+                        ui.set_status_label(SharedString::from(kind.label()));
+                        ui.set_status_detail(SharedString::from(detail));
+                    }
+                }
+                UiEvent::WorkerStatus {
+                    gpu_active,
+                    model_loaded,
+                } => {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_gpu_active(gpu_active);
+                        ui.set_model_loaded(model_loaded);
                     }
                 }
             }

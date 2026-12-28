@@ -65,10 +65,46 @@ pub enum BackendCommand {
     OpenUpdate,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeStatusKind {
+    Idle,
+    Recording,
+    Processing,
+    Error,
+}
+
+impl RuntimeStatusKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Recording => "recording",
+            Self::Processing => "processing",
+            Self::Error => "error",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Idle",
+            Self::Recording => "Recording",
+            Self::Processing => "Processing",
+            Self::Error => "Error",
+        }
+    }
+}
+
 pub enum UiEvent {
     ShowSettings,
     KeybindChanged(String),
     UpdateAvailable(String),
+    StatusChanged {
+        kind: RuntimeStatusKind,
+        detail: String,
+    },
+    WorkerStatus {
+        gpu_active: bool,
+        model_loaded: bool,
+    },
 }
 
 struct OverlayClient {
@@ -333,6 +369,28 @@ async fn stop_recording(
     overlay.send("STOP").await;
 }
 
+fn send_status(ui_events: &Sender<UiEvent>, kind: RuntimeStatusKind, detail: &str) {
+    let _ = ui_events.send(UiEvent::StatusChanged {
+        kind,
+        detail: detail.to_owned(),
+    });
+}
+
+async fn publish_worker_status(
+    asr_worker: &crate::asr::AsrWorker,
+    ui_events: &Sender<UiEvent>,
+) {
+    match asr_worker.status().await {
+        Ok(status) => {
+            let _ = ui_events.send(UiEvent::WorkerStatus {
+                gpu_active: status.gpu_active,
+                model_loaded: status.model_loaded,
+            });
+        }
+        Err(error) => eprintln!("[Skript] Could not read worker status: {error}"),
+    }
+}
+
 pub async fn run_with_commands(
     mut commands: UnboundedReceiver<BackendCommand>,
     ui_events: Sender<UiEvent>,
@@ -358,6 +416,8 @@ pub async fn run_with_commands(
     });
 
     let asr_worker = crate::asr::AsrWorker::start().await?;
+    publish_worker_status(&asr_worker, &ui_events).await;
+    send_status(&ui_events, RuntimeStatusKind::Idle, "Ready to record");
 
     ensure_overlay().await?;
 
@@ -584,6 +644,11 @@ pub async fn run_with_commands(
                             println!("[Skript] RECORDING START");
 
                             overlay.send("START").await;
+                            send_status(
+                                &ui_events,
+                                RuntimeStatusKind::Recording,
+                                "Recording audio...",
+                            );
 
                             waveform_task = Some(
                                 start_waveform_sender(
@@ -596,6 +661,11 @@ pub async fn run_with_commands(
                         Err(error) => {
                             eprintln!(
                                 "[Skript] Could not start recording: {error}"
+                            );
+                            send_status(
+                                &ui_events,
+                                RuntimeStatusKind::Error,
+                                "Microphone unavailable",
                             );
                         }
                     }
@@ -635,7 +705,13 @@ pub async fn run_with_commands(
                         );
 
                         overlay.send("PROCESSING").await;
+                        send_status(
+                            &ui_events,
+                            RuntimeStatusKind::Processing,
+                            "Transcribing audio...",
+                        );
 
+                        let mut failure_detail = "Transcription failed";
                         let success = match preprocess(&audio) {
                             Ok(processed) => {
                                 println!(
@@ -659,6 +735,11 @@ pub async fn run_with_commands(
                                         );
 
                                         let insertion_text = if crate::config::load_processing() {
+                                            send_status(
+                                                &ui_events,
+                                                RuntimeStatusKind::Processing,
+                                                "Formatting transcript...",
+                                            );
                                             match asr_worker.format_text(&text).await {
                                                 Ok(formatted) if !formatted.trim().is_empty() => {
                                                     println!(
@@ -690,6 +771,7 @@ pub async fn run_with_commands(
                                                 eprintln!(
                                                     "[Skript] Text injection failed: {error}"
                                                 );
+                                                failure_detail = "Could not insert text";
                                                 false
                                             }
                                         }
@@ -699,6 +781,7 @@ pub async fn run_with_commands(
                                         eprintln!(
                                             "[Skript] Transcription failed: {error}"
                                         );
+                                        failure_detail = "Transcription failed";
                                         false
                                     }
                                 }
@@ -708,14 +791,27 @@ pub async fn run_with_commands(
                                 eprintln!(
                                     "[Skript] Audio preprocessing failed: {error}"
                                 );
+                                failure_detail = "Audio processing failed";
                                 false
                             }
                         };
 
+                        publish_worker_status(&asr_worker, &ui_events).await;
+
                         if success {
                             overlay.send("SUCCESS").await;
+                            send_status(
+                                &ui_events,
+                                RuntimeStatusKind::Idle,
+                                "Ready to record",
+                            );
                         } else {
                             overlay.send("ERROR").await;
+                            send_status(
+                                &ui_events,
+                                RuntimeStatusKind::Error,
+                                failure_detail,
+                            );
                         }
                     }
                 }
@@ -735,6 +831,11 @@ pub async fn run_with_commands(
                         &mut recording_deadline,
                     )
                     .await;
+                    send_status(
+                        &ui_events,
+                        RuntimeStatusKind::Idle,
+                        "Ready to record",
+                    );
                 }
             }
 
@@ -749,6 +850,11 @@ pub async fn run_with_commands(
                         &mut recording_deadline,
                     )
                     .await;
+                    send_status(
+                        &ui_events,
+                        RuntimeStatusKind::Idle,
+                        "Ready to record",
+                    );
                 } else {
                     overlay.send("STOP").await;
                 }

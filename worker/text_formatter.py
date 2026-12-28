@@ -314,6 +314,10 @@ def format_transcription(text: str, model: Any = None) -> str:
         return _surface_cleanup(original)
 
 
+def is_model_loaded() -> bool:
+    return _model is not None
+
+
 def warm_formatter() -> None:
     """Load once in the background when the saved setting enables formatting."""
     try:

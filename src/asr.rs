@@ -19,9 +19,17 @@ use crate::audio_processor::ProcessedAudio;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const FORMAT_TIMEOUT: Duration = Duration::from_secs(45);
+const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 type WorkerResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
+
+#[derive(Debug, Clone)]
+pub struct WorkerStatus {
+    pub gpu_active: bool,
+    pub model_loaded: bool,
+    pub formatter_model_loaded: bool,
+}
 
 pub struct AsrWorker {
     child: Mutex<Child>,
@@ -247,6 +255,52 @@ impl AsrWorker {
         }
 
         Ok(false)
+    }
+
+    async fn send_status_request(&self) -> WorkerResult<WorkerStatus> {
+        timeout(STATUS_TIMEOUT, async {
+            let mut stream = UnixStream::connect(&self.socket_path).await?;
+            let request = json!({ "type": "STATUS" });
+            let mut header = serde_json::to_vec(&request)?;
+            header.push(b'\n');
+            stream.write_all(&header).await?;
+            stream.flush().await?;
+
+            let mut reader = BufReader::new(stream);
+            let mut response = String::new();
+            reader.read_line(&mut response).await?;
+
+            if response.is_empty() {
+                return Err("ASR worker closed the connection".into());
+            }
+
+            let result: Value = serde_json::from_str(&response)?;
+            if result["status"] != "ok" {
+                let message = result["message"].as_str().unwrap_or("Unknown ASR worker error");
+                return Err(message.to_owned().into());
+            }
+
+            Ok(WorkerStatus {
+                gpu_active: result["gpu_active"].as_bool().unwrap_or(false),
+                model_loaded: result["model_loaded"].as_bool().unwrap_or(false),
+                formatter_model_loaded: result["formatter_model_loaded"]
+                    .as_bool()
+                    .unwrap_or(false),
+            })
+        })
+        .await
+        .map_err(|_| -> Box<dyn Error + Send + Sync> {
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "ASR status request timed out",
+            ))
+        })?
+    }
+
+    pub async fn status(&self) -> WorkerResult<WorkerStatus> {
+        let mut child = self.child.lock().await;
+        self.ensure_running(&mut child).await?;
+        self.send_status_request().await
     }
 
     async fn send_transcription(&self, audio: &ProcessedAudio, mode: &str) -> WorkerResult<String> {

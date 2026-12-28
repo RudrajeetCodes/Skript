@@ -14,7 +14,12 @@ os.environ["DO_NOT_TRACK"] = "1"
 
 import numpy as np
 from faster_whisper import WhisperModel
-from text_formatter import format_transcription, model_path, warm_formatter
+from text_formatter import (
+    format_transcription,
+    is_model_loaded as is_formatter_model_loaded,
+    model_path,
+    warm_formatter,
+)
 
 
 # Configuration
@@ -38,6 +43,9 @@ REQUIRED_MODEL_FILES = [
     "vocabulary.json",
     "preprocessor_config.json",
 ]
+
+ASR_DEVICE = "cpu"
+ASR_COMPUTE_TYPE = "int8"
 
 model = None
 
@@ -65,8 +73,8 @@ def load_model():
 
     model = WhisperModel(
         str(MODEL_DIRECTORY),
-        device="cpu",
-        compute_type="int8",
+        device=ASR_DEVICE,
+        compute_type=ASR_COMPUTE_TYPE,
     )
 
     print("[ASR] Hinglish model loaded.", flush=True)
@@ -109,6 +117,17 @@ class ASRHandler(socketserver.StreamRequestHandler):
                     self.respond({
                         "status": "ok",
                         "message": "ASR worker ready",
+                    })
+                    continue
+
+                if request_type == "STATUS":
+                    model_loaded = model is not None
+                    self.respond({
+                        "status": "ok",
+                        "device": ASR_DEVICE,
+                        "gpu_active": ASR_DEVICE != "cpu" and model_loaded,
+                        "model_loaded": model_loaded,
+                        "formatter_model_loaded": is_formatter_model_loaded(),
                     })
                     continue
 

@@ -51,9 +51,10 @@ component Bubble inherits Rectangle {
 component Badge inherits Rectangle {
     in property <string> label;
     in property <color> fg: #13753a;
+    in property <color> bg: #dcf8e4;
     height: 33 * S.u;
     border-radius: self.height / 2;
-    background: #dcf8e4;
+    background: bg;
 
     T {
         text: label;
@@ -154,6 +155,11 @@ export component SettingsWindow inherits Window {
     in property <string> os-name: "Unknown";
     in property <string> kernel-version: "Unknown";
     in property <string> app-version: "";
+    in property <bool> gpu-active: false;
+    in property <bool> model-loaded: false;
+    in property <string> status-kind: "idle";
+    in property <string> status-label: "Idle";
+    in property <string> status-detail: "Ready to record";
 
     in-out property <bool> show-system-details: false;
     in-out property <bool> capturing-keybind: false;
@@ -826,7 +832,9 @@ export component SettingsWindow inherits Window {
                         x: 153 * S.u;
                         y: 15 * S.u;
                         width: 85 * S.u;
-                        label: "Active";
+                        label: root.gpu-active ? "Active" : "Inactive";
+                        fg: root.gpu-active ? #13753a : #4c5478;
+                        bg: root.gpu-active ? #dcf8e4 : #e4e2f5;
                     }
 
                     T {
@@ -864,8 +872,10 @@ export component SettingsWindow inherits Window {
                     Badge {
                         x: 511 * S.u;
                         y: 15 * S.u;
-                        width: 90 * S.u;
-                        label: "Loaded";
+                        width: 105 * S.u;
+                        label: root.model-loaded ? "Loaded" : "Not loaded";
+                        fg: root.model-loaded ? #13753a : #4c5478;
+                        bg: root.model-loaded ? #dcf8e4 : #e4e2f5;
                     }
 
                     T {
@@ -901,18 +911,20 @@ export component SettingsWindow inherits Window {
                     Badge {
                         x: 848 * S.u;
                         y: 15 * S.u;
-                        width: 57 * S.u;
-                        label: "Idle";
-                        background: #e4e2f5;
-                        fg: #323b60;
+                        width: 110 * S.u;
+                        label: root.status-label;
+                        fg: root.status-kind == "error" ? #a32626 : root.status-kind == "recording" ? #13753a : root.status-kind == "processing" ? #2a5db0 : #323b60;
+                        bg: root.status-kind == "error" ? #fde3e3 : root.status-kind == "recording" ? #dcf8e4 : root.status-kind == "processing" ? #dce9ff : #e4e2f5;
                     }
 
                     T {
-                        text: "Ready to record";
+                        text: root.status-detail;
                         s: 17;
                         color: #323b60;
                         x: 761 * S.u;
                         y: 55 * S.u;
+                        width: 200 * S.u;
+                        overflow: elide;
                     }
                 }
             }
