@@ -53,6 +53,7 @@ command -v tar >/dev/null || fail "tar is required."
 command -v sha256sum >/dev/null || fail "sha256sum is required."
 command -v grep >/dev/null || fail "grep is required."
 command -v curl >/dev/null || fail "curl is required to fetch the pinned model."
+command -v python3 >/dev/null || fail "python3 is required."
 
 [[ "$(uname -m)" == "x86_64" ]] ||
     fail "Only x86_64 builds are supported."
@@ -88,6 +89,19 @@ log "Validating project files..."
 
 [[ -f "${EXTENSION_DIR}/metadata.json" ]] ||
     fail "GNOME extension metadata missing."
+
+python3 - "${EXTENSION_DIR}/metadata.json" <<'PY' ||
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    metadata = json.load(handle)
+if metadata.get("uuid") != "skript-overlay@local":
+    raise SystemExit(1)
+if "50" not in metadata.get("shell-version", []):
+    raise SystemExit(1)
+PY
+    fail "GNOME extension metadata is invalid or incompatible with GNOME Shell 50."
 
 model_complete=1
 for file in "${required_model_files[@]}"; do
@@ -200,6 +214,19 @@ done
     fail "Packaged Python worker missing."
 [[ -f "${PACKAGE_DIR}/worker/text_formatter.py" ]] ||
     fail "Packaged text formatter missing."
+[[ -f "${PACKAGE_DIR}/worker/requirements.txt" ]] ||
+    fail "Packaged Python requirements missing."
+[[ -f "${PACKAGE_DIR}/LICENSE" ]] ||
+    fail "Packaged project license missing."
+[[ -f "${PACKAGE_DIR}/MODEL-LICENSE.md" ]] ||
+    fail "Packaged model license missing."
+[[ -s "${PACKAGE_DIR}/models/formatter/LICENSE" ]] ||
+    fail "Packaged Qwen license text missing."
+
+[[ -f "${PACKAGE_DIR}/gnome-extension/skript-overlay@local/extension.js" ]] ||
+    fail "Packaged GNOME extension missing."
+[[ -f "${PACKAGE_DIR}/gnome-extension/skript-overlay@local/metadata.json" ]] ||
+    fail "Packaged GNOME extension metadata missing."
 
 [[ -s "${PACKAGE_DIR}/assets/icon.png" ]] ||
     fail "Packaged application icon missing."
@@ -253,6 +280,15 @@ grep -Fq "${PACKAGE_NAME}/MODEL-LICENSE.md" "$ARCHIVE_LIST" ||
 
 grep -Fq "${PACKAGE_NAME}/models/formatter/LICENSE" "$ARCHIVE_LIST" ||
     fail "Archive is missing the Qwen model's Apache license text."
+
+grep -Fq "${PACKAGE_NAME}/gnome-extension/skript-overlay@local/extension.js" "$ARCHIVE_LIST" ||
+    fail "Archive is missing the GNOME extension."
+
+grep -Fq "${PACKAGE_NAME}/gnome-extension/skript-overlay@local/metadata.json" "$ARCHIVE_LIST" ||
+    fail "Archive is missing the GNOME extension metadata."
+
+grep -Fq "${PACKAGE_NAME}/assets/icon.png" "$ARCHIVE_LIST" ||
+    fail "Archive is missing the application icon."
 
 log "Generating SHA256 checksum..."
 

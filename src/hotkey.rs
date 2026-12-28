@@ -4,7 +4,8 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{mpsc::Sender, Arc};
 
-use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
+use ashpd::desktop::global_shortcuts::{BindShortcuts, GlobalShortcuts, NewShortcut};
+use ashpd::desktop::Session;
 use ashpd::zbus::{Connection, Proxy};
 use ashpd::{register_host_app, AppID};
 use futures_util::StreamExt;
@@ -27,8 +28,8 @@ use crate::audio::AudioRecorder;
 use crate::audio_processor::preprocess;
 
 const SHORTCUT_ID_PREFIX: &str = "skript-push-to-talk";
-const SETTINGS_SHORTCUT_ID_PREFIX: &str = "skript-open-settings";
-const QUIT_SHORTCUT_ID_PREFIX: &str = "skript-quit";
+const SETTINGS_SHORTCUT_ID: &str = "skript-open-settings";
+const QUIT_SHORTCUT_ID: &str = "skript-quit";
 
 const EXTENSION_ID: &str = "skript-overlay@local";
 const APP_ID: &str = "io.github.rudrajeetcodes.skript";
@@ -266,6 +267,23 @@ fn shortcut_generation() -> u128 {
         .as_nanos()
 }
 
+async fn bind_skript_shortcuts<'a>(
+    portal: &GlobalShortcuts<'a>,
+    session: &Session<'a, GlobalShortcuts<'a>>,
+    push_to_talk_id: &str,
+    keybind: &str,
+) -> Result<BindShortcuts, Box<dyn std::error::Error + Send + Sync>> {
+    let shortcuts = [
+        NewShortcut::new(SETTINGS_SHORTCUT_ID, "Open Skript Settings")
+            .preferred_trigger(Some("<Control><Shift>s")),
+        NewShortcut::new(QUIT_SHORTCUT_ID, "Quit Skript").preferred_trigger(Some("<Control>q")),
+        NewShortcut::new(push_to_talk_id, "Hold to record with Skript")
+            .preferred_trigger(Some(keybind)),
+    ];
+    let request = portal.bind_shortcuts(session, &shortcuts, None).await?;
+    Ok(request.response()?)
+}
+
 fn spawn_lock_watchers() -> UnboundedReceiver<()> {
     let (sender, receiver) = mpsc::unbounded_channel();
 
@@ -432,53 +450,28 @@ pub async fn run_with_commands(
     println!("[Skript] Initializing global shortcut portal...");
 
     let portal = GlobalShortcuts::new().await?;
-    // Use fresh shortcut IDs for each registration. GNOME can retain an old
-    // trigger for a previously used ID, even when a new preferred trigger is
-    // supplied. Keep fixed application shortcuts in their own session so
-    // changing push-to-talk never unregisters Settings or Quit.
-    let mut generation = shortcut_generation();
-
-    let control_session = portal.create_session().await?;
-    let settings_shortcut_id = format!("{SETTINGS_SHORTCUT_ID_PREFIX}-{generation}");
-    let quit_shortcut_id = format!("{QUIT_SHORTCUT_ID_PREFIX}-{generation}");
-    let control_shortcuts = [
-        NewShortcut::new(settings_shortcut_id.as_str(), "Open Skript Settings")
-            .preferred_trigger(Some("<Control><Shift>s")),
-        NewShortcut::new(quit_shortcut_id.as_str(), "Quit Skript")
-            .preferred_trigger(Some("<Control>q")),
-    ];
-    let control_request = portal
-        .bind_shortcuts(&control_session, &control_shortcuts, None)
-        .await?;
-    let control_response = control_request.response()?;
-
-    let mut ptt_session = portal.create_session().await?;
-    let mut push_to_talk_id = format!("{SHORTCUT_ID_PREFIX}-{generation}");
+    // Keep identifiers stable across launches so the desktop portal restores
+    // saved bindings without showing its shortcut setup dialog again. Only a
+    // newly selected push-to-talk key gets a fresh identifier.
     let keybind = crate::config::load_keybind();
+    let mut push_to_talk_id =
+        crate::config::load_shortcut_id().unwrap_or_else(|| SHORTCUT_ID_PREFIX.to_owned());
     println!("[Skript] Configured shortcut: {keybind}");
-    let ptt_shortcut = [
-        NewShortcut::new(push_to_talk_id.as_str(), "Hold to record with Skript")
-            .preferred_trigger(Some(keybind.as_str())),
-    ];
-    let ptt_request = portal.bind_shortcuts(&ptt_session, &ptt_shortcut, None).await?;
-    let ptt_response = ptt_request.response()?;
+
+    // Bind all shortcuts in one request so the portal persists them together.
+    let mut shortcut_session = portal.create_session().await?;
+    let response =
+        bind_skript_shortcuts(&portal, &shortcut_session, &push_to_talk_id, &keybind).await?;
 
     // These portal signal streams are session-independent and report events
     // for all shortcuts registered by this application. Keep them alive while
-    // push-to-talk sessions are replaced.
+    // shortcut sessions are replaced.
     let mut activated = portal.receive_activated().await?;
     let mut deactivated = portal.receive_deactivated().await?;
     let mut shortcuts_changed = portal.receive_shortcuts_changed().await?;
 
     println!("[Skript] Shortcuts registered.");
-    for shortcut in control_response.shortcuts() {
-        println!(
-            "[Skript] {} → {}",
-            shortcut.id(),
-            shortcut.trigger_description()
-        );
-    }
-    for shortcut in ptt_response.shortcuts() {
+    for shortcut in response.shortcuts() {
         println!(
             "[Skript] {} → {}",
             shortcut.id(),
@@ -531,15 +524,16 @@ pub async fn run_with_commands(
                             continue;
                         }
 
-                        generation = generation.wrapping_add(1);
-                        let new_push_to_talk_id =
-                            format!("{SHORTCUT_ID_PREFIX}-{generation}");
+                        let new_push_to_talk_id = format!(
+                            "{SHORTCUT_ID_PREFIX}-{}",
+                            shortcut_generation()
+                        );
 
                         println!("[Skript] Registering new push-to-talk shortcut: {new_keybind}");
 
-                        // Register the replacement in a dedicated fresh session.
-                        // The old PTT session remains active unless registration
-                        // succeeds, so a failed change does not lose the hotkey.
+                        let old_push_to_talk_id = push_to_talk_id.clone();
+                        let old_keybind = crate::config::load_keybind();
+
                         let new_session = match portal.create_session().await {
                             Ok(session) => session,
                             Err(error) => {
@@ -548,27 +542,54 @@ pub async fn run_with_commands(
                             }
                         };
 
-                        let new_shortcut = [
-                            NewShortcut::new(
-                                new_push_to_talk_id.as_str(),
-                                "Hold to record with Skript",
-                            )
-                            .preferred_trigger(Some(new_keybind.as_str())),
-                        ];
+                        // Closing the previous session releases Settings, Quit
+                        // and the old push-to-talk trigger before the combined
+                        // replacement request grabs them again.
+                        if let Err(error) = shortcut_session.close().await {
+                            eprintln!("[Skript] Could not close previous shortcut session: {error}");
+                        }
 
-                        let new_response = match portal
-                            .bind_shortcuts(&new_session, &new_shortcut, None)
-                            .await
+                        let new_response = match bind_skript_shortcuts(
+                            &portal,
+                            &new_session,
+                            &new_push_to_talk_id,
+                            &new_keybind,
+                        )
+                        .await
                         {
-                            Ok(request) => match request.response() {
-                                Ok(response) => response,
-                                Err(error) => {
-                                    eprintln!("[Skript] New shortcut registration failed: {error}");
-                                    continue;
-                                }
-                            },
+                            Ok(response) => response,
                             Err(error) => {
-                                eprintln!("[Skript] Could not bind new shortcut: {error}");
+                                eprintln!("[Skript] New shortcut registration failed: {error}");
+
+                                // Restore the previous bindings; their IDs are
+                                // still saved by the portal, so no dialog is needed.
+                                let rollback_session = match portal.create_session().await {
+                                    Ok(session) => session,
+                                    Err(rollback_error) => {
+                                        eprintln!(
+                                            "[Skript] Could not create rollback shortcut session: {rollback_error}"
+                                        );
+                                        continue;
+                                    }
+                                };
+                                match bind_skript_shortcuts(
+                                    &portal,
+                                    &rollback_session,
+                                    &old_push_to_talk_id,
+                                    &old_keybind,
+                                )
+                                .await
+                                {
+                                    Ok(_) => {
+                                        shortcut_session = rollback_session;
+                                        println!("[Skript] Restored previous shortcut bindings.");
+                                    }
+                                    Err(rollback_error) => {
+                                        eprintln!(
+                                            "[Skript] Could not restore previous shortcut bindings: {rollback_error}"
+                                        );
+                                    }
+                                }
                                 continue;
                             }
                         };
@@ -580,12 +601,12 @@ pub async fn run_with_commands(
                             .map(|shortcut| shortcut.trigger_description().to_owned())
                             .unwrap_or_else(|| "Unknown shortcut".to_owned());
 
-                        // Swap only the push-to-talk session. Settings and Quit
-                        // remain registered in their independent control session.
-                        ptt_session = new_session;
-                        push_to_talk_id = new_push_to_talk_id;
+                        shortcut_session = new_session;
+                        push_to_talk_id = new_push_to_talk_id.clone();
 
-                        if let Err(error) = crate::config::save_keybind(&new_keybind) {
+                        if let Err(error) =
+                            crate::config::save_keybind(&new_keybind, &new_push_to_talk_id)
+                        {
                             eprintln!("[Skript] Could not save keybind: {error}");
                         } else {
                             println!("[Skript] Keybind saved: {new_keybind}");
@@ -602,12 +623,12 @@ pub async fn run_with_commands(
 
                 println!("[Skript] HOTKEY ACTIVATED: {shortcut_id}");
 
-                if shortcut_id == quit_shortcut_id.as_str() {
+                if shortcut_id == QUIT_SHORTCUT_ID {
                     println!("[Skript] Quit shortcut activated.");
                     break;
                 }
 
-                if shortcut_id == settings_shortcut_id.as_str() {
+                if shortcut_id == SETTINGS_SHORTCUT_ID {
                     let _ = ui_events.send(UiEvent::ShowSettings);
                     continue;
                 }

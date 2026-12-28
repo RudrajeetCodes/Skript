@@ -124,6 +124,13 @@ rmdir "${ROOT}/models/formatter" 2>/dev/null || true
 rmdir "${ROOT}/models/hinglish/ct2" 2>/dev/null || true
 rmdir "${ROOT}/models/hinglish" 2>/dev/null || true
 rmdir "${ROOT}/models" 2>/dev/null || true
+rmdir "${ROOT}" 2>/dev/null || true
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$DESKTOP" >/dev/null 2>&1 || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t "${HOME}/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+fi
 rmdir "${HOME}/.local/share/icons/hicolor/256x256/apps" 2>/dev/null || true
 rmdir "${HOME}/.local/share/icons/hicolor/256x256" 2>/dev/null || true
 rmdir "${HOME}/.local/share/icons/hicolor" 2>/dev/null || true

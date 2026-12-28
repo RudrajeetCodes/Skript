@@ -67,9 +67,21 @@ pub fn load_keybind() -> String {
         .to_string()
 }
 
-pub fn save_keybind(keybind: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub fn load_shortcut_id() -> Option<String> {
+    load_config()
+        .get("shortcut_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .map(ToOwned::to_owned)
+}
+
+pub fn save_keybind(
+    keybind: &str,
+    shortcut_id: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut config = load_config();
     config["keybind"] = json!(keybind);
+    config["shortcut_id"] = json!(shortcut_id);
     save_config(&config)
 }
 

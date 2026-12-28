@@ -190,33 +190,52 @@ fn parse_pactl_sources(text: &str) -> Vec<CaptureDevice> {
 }
 
 #[cfg(target_os = "linux")]
-fn pactl_capture_devices() -> Vec<CaptureDevice> {
+fn pactl_capture_devices_checked() -> Option<Vec<CaptureDevice>> {
     std::process::Command::new("pactl")
         .args(["list", "sources"])
         .output()
         .ok()
         .filter(|output| output.status.success())
         .map(|output| parse_pactl_sources(&String::from_utf8_lossy(&output.stdout)))
-        .unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
+fn pactl_capture_devices() -> Vec<CaptureDevice> {
+    pactl_capture_devices_checked().unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
+fn run_pactl(args: &[&str]) {
+    let _ = std::process::Command::new("pactl")
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 #[cfg(target_os = "linux")]
 fn activate_pactl_input(label: &str) {
-    let Some(device) = pactl_capture_devices()
+    let Some(device) = pactl_capture_devices_checked()
+        .unwrap_or_default()
         .into_iter()
         .find(|device| device.label == label)
     else {
         return;
     };
 
-    let _ = std::process::Command::new("pactl")
-        .args(["set-default-source", &device.source])
-        .status();
+    let current_default = std::process::Command::new("pactl")
+        .arg("get-default-source")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
 
-    if let Some(port) = device.port {
-        let _ = std::process::Command::new("pactl")
-            .args(["set-source-port", &device.source, &port])
-            .status();
+    if current_default.as_deref() != Some(device.source.as_str()) {
+        run_pactl(&["set-default-source", &device.source]);
+    }
+
+    if let Some(port) = device.port.filter(|_| !device.active) {
+        run_pactl(&["set-source-port", &device.source, &port]);
     }
 }
 
@@ -248,19 +267,7 @@ pub fn default_input_device_name() -> Option<String> {
     input_device_names().into_iter().next()
 }
 
-pub fn input_device_names() -> Vec<String> {
-    // On Linux CPAL may use its ALSA host, which exposes ALSA plugin aliases
-    // such as `default`, `sysdefault` and `surround*` as if they were devices.
-    // Prefer genuine PipeWire/PulseAudio input ports (for example "Internal
-    // Microphone" and "Headset Microphone") and hide unavailable jack ports.
-    #[cfg(target_os = "linux")]
-    {
-        let devices = pactl_capture_devices();
-        if !devices.is_empty() {
-            return devices.into_iter().map(|device| device.label).collect();
-        }
-    }
-
+fn fallback_input_device_names() -> Vec<String> {
     // Keep a conservative fallback for systems without PipeWire/PulseAudio.
     // Omit ALSA routing aliases that do not identify a physical/user source.
     let mut names = Vec::new();
@@ -284,6 +291,37 @@ pub fn input_device_names() -> Vec<String> {
         names.push("Default Microphone".to_owned());
     }
     names
+}
+
+pub fn input_device_names() -> Vec<String> {
+    // On Linux CPAL may use its ALSA host, which exposes ALSA plugin aliases
+    // such as `default`, `sysdefault` and `surround*` as if they were devices.
+    // Prefer genuine PipeWire/PulseAudio input ports (for example "Internal
+    // Microphone" and "Headset Microphone") and hide unavailable jack ports.
+    #[cfg(target_os = "linux")]
+    {
+        let devices = pactl_capture_devices();
+        if !devices.is_empty() {
+            return devices.into_iter().map(|device| device.label).collect();
+        }
+    }
+
+    fallback_input_device_names()
+}
+
+/// Refresh-safe variant used by the Settings live watcher. Returns `None`
+/// when the audio server cannot be queried, so a transient failure does not
+/// replace the real device list with the fallback placeholder.
+pub fn refresh_input_device_names() -> Option<Vec<String>> {
+    #[cfg(target_os = "linux")]
+    {
+        let devices = pactl_capture_devices_checked()?;
+        if !devices.is_empty() {
+            return Some(devices.into_iter().map(|device| device.label).collect());
+        }
+    }
+
+    Some(fallback_input_device_names())
 }
 
 fn capture_samples(

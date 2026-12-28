@@ -41,6 +41,9 @@ jobs:
           tar -tzf dist/skript-linux-x86_64.tar.gz > /tmp/release-archive-contents.txt
           grep -Fq 'skript-linux-x86_64/models/hinglish/ct2/int8/model.bin' /tmp/release-archive-contents.txt
           grep -Fq 'skript-linux-x86_64/worker/requirements.txt' /tmp/release-archive-contents.txt
+          grep -Fq 'skript-linux-x86_64/gnome-extension/skript-overlay@local/extension.js' /tmp/release-archive-contents.txt
+          grep -Fq 'skript-linux-x86_64/gnome-extension/skript-overlay@local/metadata.json' /tmp/release-archive-contents.txt
+          grep -Fq 'skript-linux-x86_64/assets/icon.png' /tmp/release-archive-contents.txt
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}

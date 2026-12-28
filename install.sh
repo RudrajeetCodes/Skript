@@ -126,15 +126,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
+[[ $# -le 1 ]] || die "Usage: $0 [local-release-archive]"
 [[ $EUID -ne 0 ]] || die "Do not run as root."
 [[ -f /etc/fedora-release ]] || die "Fedora only."
 [[ "$(uname -m)" == x86_64 ]] || die "x86_64 only."
 [[ "${XDG_SESSION_TYPE:-}" == wayland ]] || die "Wayland required."
 [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* ]] || die "GNOME required."
 
-for cmd in curl tar python3 sudo systemctl sha256sum cmp; do
+for cmd in curl tar python3 sudo dnf systemctl sha256sum cut cmp grep awk stat install chmod mktemp realpath dirname tee id gnome-shell; do
     command -v "$cmd" >/dev/null || die "Missing command: $cmd"
 done
+
+GNOME_VERSION="$(gnome-shell --version 2>/dev/null || true)"
+[[ "$GNOME_VERSION" == "GNOME Shell 50"* ]] ||
+    die "GNOME Shell 50 is required (found: ${GNOME_VERSION:-unknown})."
 
 ARCHIVE="${TMP}/${PKG}.tar.gz"
 CHECKSUM="${ARCHIVE}.sha256"
@@ -177,6 +182,20 @@ PACKAGE="${TMP}/extract/${PKG}"
 [[ -s "${PACKAGE}/models/formatter/LICENSE" ]] || die "Qwen model license text missing."
 [[ -f "${PACKAGE}/gnome-extension/${APP}/extension.js" ]] ||
     die "GNOME extension missing."
+[[ -f "${PACKAGE}/gnome-extension/${APP}/metadata.json" ]] ||
+    die "GNOME extension metadata missing."
+python3 - "$APP" "${PACKAGE}/gnome-extension/${APP}/metadata.json" <<'PY' ||
+import json
+import sys
+
+with open(sys.argv[2], encoding="utf-8") as handle:
+    metadata = json.load(handle)
+if metadata.get("uuid") != sys.argv[1]:
+    raise SystemExit(1)
+if "50" not in metadata.get("shell-version", []):
+    raise SystemExit(1)
+PY
+    die "GNOME extension metadata is invalid or incompatible with GNOME Shell 50."
 
 MODEL="${PACKAGE}/models/hinglish/ct2/int8"
 for f in "${MODELS[@]}"; do
@@ -214,6 +233,23 @@ else
         die "Downloaded text formatter model is unexpectedly small."
 fi
 
+log "Installing system dependencies..."
+# Some Fedora installs have third-party repos that are unavailable or stale.
+# Refresh enabled repositories first and fail only if core dependencies cannot
+# be installed; a broken optional repo must not block Skript setup.
+if ! sudo dnf makecache --refresh; then
+    warn "Repository refresh reported errors; continuing with available metadata."
+fi
+if ! sudo dnf install -y --skip-unavailable ydotool wl-clipboard python3 python3-pip; then
+    die "Could not install required packages. Check Fedora repositories and retry."
+fi
+for cmd in ydotool ydotoold wl-copy wl-paste python3; do
+    command -v "$cmd" >/dev/null ||
+        die "Required command missing after dependency install: $cmd. Check Fedora repositories and retry."
+done
+python3 -m pip --version >/dev/null 2>&1 ||
+    die "Python pip is unavailable after dependency install. Check Fedora repositories and retry."
+
 REUSE_VENV=0
 if [[ -x "${ROOT}/venv/bin/python" ]] &&
    "${ROOT}/venv/bin/python" -c \
@@ -243,27 +279,24 @@ else
         die "Python environment validation failed."
 fi
 
-log "Installing system dependencies..."
-# Some Fedora installs have third-party repos that are unavailable or stale.
-# Refresh enabled repositories first and fail only if core dependencies cannot
-# be installed; a broken optional repo must not block Skript setup.
-if ! sudo dnf makecache --refresh; then
-    warn "Repository refresh reported errors; continuing with available metadata."
-fi
-if ! sudo dnf install -y --skip-unavailable ydotool wl-clipboard python3 python3-pip; then
-    die "Could not install required packages. Check Fedora repositories and retry."
-fi
-
 OVERRIDE="/etc/systemd/system/ydotool.service.d/override.conf"
 DROPIN="/etc/systemd/system/ydotool.service.d/skript.conf"
 USER_ID="$(id -u)"
 GROUP_ID="$(id -g)"
+HAS_EXISTING_YDOTOOL_CONFIG=0
 
-if sudo test -f "$OVERRIDE" || sudo test -f "$DROPIN"; then
+if sudo test -f "$OVERRIDE" || sudo test -f "$DROPIN" ||
+   sudo test -f /etc/systemd/system/ydotool.service ||
+   sudo test -f /usr/local/lib/systemd/system/ydotool.service; then
+    HAS_EXISTING_YDOTOOL_CONFIG=1
     EXEC="$(systemctl show ydotool.service -p ExecStart --value)"
-    [[ "$EXEC" =~ -p[[:space:]]([^[:space:]\;\}]+) ]] ||
+    if [[ "$EXEC" =~ (^|[[:space:]])-p[[:space:]]*([^[:space:]\;\}]+) ]]; then
+        SOCKET="${BASH_REMATCH[2]}"
+    elif [[ "$EXEC" =~ --socket[=[:space:]]+([^[:space:]\;\}]+) ]]; then
+        SOCKET="${BASH_REMATCH[1]}"
+    else
         die "Cannot determine existing ydotool socket."
-    SOCKET="${BASH_REMATCH[1]}"
+    fi
 else
     SOCKET="/run/ydotool/ydotool.sock"
 fi
@@ -338,6 +371,10 @@ install -m 644 "${PACKAGE}/LICENSE" "${ROOT}/LICENSE"
 install -m 644 "${PACKAGE}/MODEL-LICENSE.md" "${ROOT}/MODEL-LICENSE.md"
 install -m 644 "${PACKAGE}/assets/icon.png" "${ICON_FILE}"
 
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t "${HOME}/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+fi
+
 for f in "${MODELS[@]}"; do
     target="${ROOT}/models/hinglish/ct2/int8/${f}"
     if [[ -s "$target" ]] && cmp -s "${MODEL}/${f}" "$target"; then
@@ -370,7 +407,7 @@ cat > "$DESKTOP_FILE" <<DESKTOP_ENTRY
 [Desktop Entry]
 Name=Skript
 Comment=Offline voice-to-text
-Exec=${BIN}/skript
+Exec="${BIN}/skript"
 Icon=${APP_ID}
 Terminal=false
 Type=Application
@@ -380,6 +417,9 @@ DESKTOP_ENTRY
 chmod 644 "$DESKTOP_FILE"
 # Remove the obsolete entry; its original state is recorded in the manifest.
 rm -f "${DESKTOP}/skript.desktop"
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$DESKTOP" >/dev/null 2>&1 || true
+fi
 
 EXT_STAGE="${TMP}/extension"
 mkdir -p "$EXT_STAGE" "$(dirname "$EXT")"
@@ -391,8 +431,13 @@ mv "$EXT_STAGE" "$EXT"
     die "Installed Python environment failed validation."
 
 [[ -x "${ROOT}/bin/skript" ]] || die "Installed binary validation failed."
+[[ -x "${BIN}/skript" ]] || die "Installed launcher validation failed."
+[[ -f "$DESKTOP_FILE" ]] || die "Installed desktop entry validation failed."
+[[ -s "$ICON_FILE" ]] || die "Installed icon validation failed."
+[[ -f "$EXT/extension.js" && -f "$EXT/metadata.json" ]] ||
+    die "Installed GNOME extension validation failed."
 
-if ! sudo test -f "$OVERRIDE" && ! sudo test -f "$DROPIN"; then
+if [[ "$HAS_EXISTING_YDOTOOL_CONFIG" == 0 ]]; then
     sudo mkdir -p "$(dirname "$DROPIN")"
     sudo tee "$DROPIN" >/dev/null <<SERVICE
 [Service]
@@ -409,16 +454,24 @@ fi
 sudo systemctl enable --now ydotool.service
 sudo systemctl restart ydotool.service
 
+for _ in {1..20}; do
+    if [[ -S "$SOCKET" ]]; then
+        break
+    fi
+    sleep 0.25
+done
+[[ -S "$SOCKET" ]] || die "ydotool daemon did not create socket: $SOCKET"
 
 if command -v gnome-extensions >/dev/null 2>&1; then
     ENABLED=0
 
     for _ in {1..5}; do
-        if gnome-extensions enable "$APP" &&
-           gsettings get org.gnome.shell enabled-extensions |
-               grep -Fq "'${APP}'"; then
-            ENABLED=1
-            break
+        if gnome-extensions enable "$APP"; then
+            ENABLED_LIST="$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null || true)"
+            if [[ "$ENABLED_LIST" == *"'${APP}'"* ]]; then
+                ENABLED=1
+                break
+            fi
         fi
 
         sleep 1

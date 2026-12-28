@@ -69,15 +69,21 @@ pub fn run_settings(
     let weak = ui.as_weak();
     let microphone_timer = Timer::default();
     microphone_timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
-        let latest = crate::audio::input_device_names();
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if !ui.window().is_visible() {
+            return;
+        }
+
+        let Some(latest) = crate::audio::refresh_input_device_names() else {
+            return;
+        };
         if latest.is_empty() || *known_microphones.borrow() == latest {
             return;
         }
         *known_microphones.borrow_mut() = latest.clone();
 
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
         let current = ui.get_microphone().to_string();
         let selected = if latest.iter().any(|name| name == &current) {
             current.clone()

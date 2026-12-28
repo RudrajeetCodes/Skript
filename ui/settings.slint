@@ -27,11 +27,12 @@ component Icon inherits Path {
 component Card inherits Rectangle {
     border-radius: 20 * S.u;
     border-width: 1px;
-    border-color: #dddcef;
-    background: #fbfaff;
-    drop-shadow-blur: 8 * S.u;
-    drop-shadow-color: #3a3a8012;
-    drop-shadow-offset-y: 2 * S.u;
+    border-color: #dddcefc4;
+    background: #fbfaffd6;
+    backdrop-blur: 6 * S.u;
+    drop-shadow-blur: 10 * S.u;
+    drop-shadow-color: #3a3a801a;
+    drop-shadow-offset-y: 3 * S.u;
 }
 
 component Bubble inherits Rectangle {
@@ -251,13 +252,42 @@ export component SettingsWindow inherits Window {
             height: 155 * S.u;
         }
 
+        // Soft ambient color fields behind the frosted surfaces.
+        Rectangle {
+            x: 420 * S.u;
+            y: 70 * S.u;
+            width: 760 * S.u;
+            height: 520 * S.u;
+            border-radius: 260 * S.u;
+            background: @radial-gradient(circle, #a9c8ff70 0%, #a9c8ff00 70%);
+        }
+
+        Rectangle {
+            x: 820 * S.u;
+            y: 430 * S.u;
+            width: 640 * S.u;
+            height: 540 * S.u;
+            border-radius: 280 * S.u;
+            background: @radial-gradient(circle, #d3bdff66 0%, #d3bdff00 70%);
+        }
+
+        Rectangle {
+            x: 330 * S.u;
+            y: 560 * S.u;
+            width: 660 * S.u;
+            height: 380 * S.u;
+            border-radius: 220 * S.u;
+            background: @radial-gradient(ellipse, #ffd2e55e 0%, #ffd2e500 72%);
+        }
+
         // SIDEBAR
         Rectangle {
             x: 0;
             y: 0;
             width: 308 * S.u;
             height: 100%;
-            background: #f4f3fd;
+            background: #f4f3fdd9;
+            backdrop-blur: 9 * S.u;
             border-radius: 32 * S.u;
             clip: true;
 
@@ -447,8 +477,8 @@ export component SettingsWindow inherits Window {
                 y: 166 * S.u;
                 width: 1013 * S.u;
                 height: 118 * S.u;
-                border-color: #c3ccf5;
-                background: @linear-gradient(90deg, #f6f5ff 0%, #e8ecfd 100%);
+                border-color: #c3ccf5d0;
+                background: @linear-gradient(90deg, #f6f5ffd9 0%, #e8ecfdd4 100%);
 
                 Logo {
                     x: 31 * S.u;
@@ -671,10 +701,14 @@ export component SettingsWindow inherits Window {
                             height: root.microphones.length * 46 * S.u;
 
                             Rectangle {
-                                background: white;
+                                background: #fdfdfff0;
+                                backdrop-blur: 10 * S.u;
                                 border-width: 1px;
-                                border-color: #dddcef;
+                                border-color: #dddcefd0;
                                 border-radius: 12 * S.u;
+                                drop-shadow-blur: 14 * S.u;
+                                drop-shadow-color: #3a3a8028;
+                                drop-shadow-offset-y: 4 * S.u;
 
                                 for m[i] in root.microphones: Rectangle {
                                     x: 0;
@@ -946,10 +980,14 @@ export component SettingsWindow inherits Window {
             }
             width: 1013 * S.u;
             height: 238 * S.u;
-            background: #faf9ff;
+            background: #faf9fff0;
+            backdrop-blur: 12 * S.u;
             border-width: 1px;
-            border-color: #c5c6dc;
+            border-color: #c5c6dcd8;
             border-radius: 20 * S.u;
+            drop-shadow-blur: 22 * S.u;
+            drop-shadow-color: #1c21402e;
+            drop-shadow-offset-y: 8 * S.u;
 
             T {
                 text: "Change push-to-talk shortcut";
@@ -1044,10 +1082,14 @@ export component SettingsWindow inherits Window {
             }
             width: 1013 * S.u;
             height: 510 * S.u;
-            background: #faf9ff;
+            background: #faf9fff2;
+            backdrop-blur: 12 * S.u;
             border-width: 1px;
-            border-color: #c5c6dc;
+            border-color: #c5c6dcd8;
             border-radius: 20 * S.u;
+            drop-shadow-blur: 24 * S.u;
+            drop-shadow-color: #1c21402c;
+            drop-shadow-offset-y: 9 * S.u;
 
             T {
                 text: "System Information";
@@ -1180,12 +1222,14 @@ export component SettingsWindow inherits Window {
             y: 285 * S.u;
             width: 465 * S.u;
             height: 250 * S.u;
-            background: #faf9ff;
+            background: #faf9fff0;
+            backdrop-blur: 14 * S.u;
             border-width: 1px;
-            border-color: #c5c6dc;
+            border-color: #c5c6dcd8;
             border-radius: 20 * S.u;
-            drop-shadow-blur: 18 * S.u;
-            drop-shadow-color: #151a3640;
+            drop-shadow-blur: 22 * S.u;
+            drop-shadow-color: #151a3648;
+            drop-shadow-offset-y: 6 * S.u;
 
             T { text: "Skript update available"; s: 28; font-weight: 700; x: 28 * S.u; y: 28 * S.u; }
             T { text: "Version " + root.update-version + " is ready to install."; s: 19; color: #323b60; x: 28 * S.u; y: 78 * S.u; }
