@@ -33,6 +33,9 @@ export default class SkriptOverlay extends Extension {
         this._audioLevel = 0;
         this._displayLevel = 0;
         this._phase = 0;
+        this._lastAnimationAt = 0;
+        this._overlayCenterX = 0;
+        this._overlayY = 0;
 
         this._createOverlay();
         this._startSocketServer();
@@ -152,7 +155,7 @@ export default class SkriptOverlay extends Extension {
 
         this._animationId = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT,
-            40,
+            16,
             () => {
                 if (this._stopping || !this._pill)
                     return GLib.SOURCE_REMOVE;
@@ -176,16 +179,17 @@ export default class SkriptOverlay extends Extension {
         if (!monitor)
             return;
 
-        const centerX = Math.round(
+        this._overlayCenterX = Math.round(
             monitor.x + monitor.width / 2
         );
-
-        const y = Math.round(
+        this._overlayY = Math.round(
             monitor.y + monitor.height - 48 - 24
         );
 
-        this._pill.set_position(centerX - 78, y);
-        this._ball.set_position(centerX - 24, y);
+        if (this._animationState === 'hidden') {
+            this._pill.set_position(this._overlayCenterX - 78, this._overlayY);
+            this._ball.set_position(this._overlayCenterX - 24, this._overlayY);
+        }
     }
 
     // ----------------------------------------
@@ -216,10 +220,21 @@ export default class SkriptOverlay extends Extension {
 
     _animate() {
         const now = GLib.get_monotonic_time();
+        const previousState = this._animationState;
+        const elapsedSinceFrame = this._lastAnimationAt === 0
+            ? 16
+            : Math.max(0, Math.min(100, (now - this._lastAnimationAt) / 1000));
+        this._lastAnimationAt = now;
 
-        this._phase += 0.075;
+        // Keep motion speed independent of the refresh interval.
+        this._phase += elapsedSinceFrame * (0.075 / 40);
+
         this._advanceState(now);
-        this._render(now);
+
+        if (this._animationState === 'hidden' && previousState === 'hidden')
+            return;
+
+        this._render(now, elapsedSinceFrame);
     }
 
     _advanceState(now) {
@@ -253,7 +268,7 @@ export default class SkriptOverlay extends Extension {
         }
     }
 
-    _render(now) {
+    _render(now, elapsedSinceFrame) {
         if (!this._pill || !this._ball || !this._resultIcon)
             return;
 
@@ -282,13 +297,8 @@ export default class SkriptOverlay extends Extension {
             return;
         }
 
-        const monitor = Main.layoutManager.primaryMonitor;
-
-        if (!monitor)
-            return;
-
-        const centerX = Math.round(monitor.x + monitor.width / 2);
-        const y = Math.round(monitor.y + monitor.height - 48 - 24);
+        const centerX = this._overlayCenterX;
+        const y = this._overlayY;
 
         if (state === 'rising') {
             const t = this._easeOutCubic(elapsed / 440);
@@ -329,7 +339,7 @@ export default class SkriptOverlay extends Extension {
             const opacity = Math.round(
                 255 * Math.min(1, elapsed / 280)
             );
-            this._animateWaveform();
+            this._animateWaveform(elapsedSinceFrame);
             for (const bar of this._bars)
                 bar.opacity = opacity;
         } else if (state === 'processing') {
@@ -405,9 +415,10 @@ export default class SkriptOverlay extends Extension {
     // LIVE MICROPHONE WAVEFORM
     // ----------------------------------------
 
-    _animateWaveform() {
+    _animateWaveform(elapsedSinceFrame) {
+        const smoothing = 1 - Math.exp(-elapsedSinceFrame / 144);
         this._displayLevel +=
-            (this._audioLevel - this._displayLevel) * 0.24;
+            (this._audioLevel - this._displayLevel) * smoothing;
 
         const level = Math.min(
             1,
@@ -749,6 +760,7 @@ export default class SkriptOverlay extends Extension {
 
         this._animationState = 'hidden';
         this._stateEnteredAt = GLib.get_monotonic_time();
+        this._lastAnimationAt = 0;
 
         this._audioLevel = 0;
         this._displayLevel = 0;
