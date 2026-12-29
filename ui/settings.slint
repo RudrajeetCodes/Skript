@@ -132,8 +132,12 @@ component Toggle inherits Rectangle {
     width: 66 * S.u;
     height: 36 * S.u;
     border-radius: self.height / 2;
-    background: disabled ? Theme.tog-dis : (checked ? Theme.tog-on : Theme.tog-off);
-    animate background { duration: 140ms; easing: ease-out; }
+    background: disabled
+        ? (Theme.dark ? #2a2f4a : #d8d8df)
+        : (checked
+            ? (Theme.dark ? #2f6bff : #3f86f5)
+            : (Theme.dark ? #39406a : #c9c8da));
+    animate background { duration: 260ms; easing: ease-in-out; }
 
     Rectangle {
         width: 30 * S.u;
@@ -144,8 +148,8 @@ component Toggle inherits Rectangle {
         x: root.checked ? 33 * S.u : 3 * S.u;
 
         animate x {
-            duration: 140ms;
-            easing: ease-out;
+            duration: 260ms;
+            easing: ease-in-out;
         }
     }
 
@@ -487,24 +491,30 @@ export component SettingsWindow inherits Window {
                 width: 268 * S.u;
                 height: 55 * S.u;
                 border-radius: 12 * S.u;
-                background: quit-area.has-hover ? Theme.hover : transparent;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                background: quit-area.has-hover ? Theme.hover : Theme.card;
 
-                T {
-                    text: "Quit Skript";
-                    s: 18;
-                    font-weight: 600;
-                    color: Theme.quit;
-                    x: 63 * S.u;
-                    y: 0;
+                HorizontalLayout {
+                    width: parent.width;
                     height: parent.height;
-                    vertical-alignment: center;
-                }
+                    alignment: center;
+                    spacing: 11 * S.u;
 
-                Icon {
-                    commands: "M10 3 H14 M12 3 V13 M6 6 A9 9 0 1 0 18 6";
-                    c: Theme.quit;
-                    x: 18 * S.u;
-                    y: 11 * S.u;
+                    Icon {
+                        commands: "M10 3 H14 M12 3 V13 M6 6 A9 9 0 1 0 18 6";
+                        c: quit-area.has-hover ? Theme.quit : Theme.sub;
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    T {
+                        text: "Quit Skript";
+                        s: 18;
+                        font-weight: 600;
+                        color: quit-area.has-hover ? Theme.quit : Theme.sub;
+                        height: parent.height;
+                        vertical-alignment: center;
+                    }
                 }
 
                 quit-area := TouchArea {
