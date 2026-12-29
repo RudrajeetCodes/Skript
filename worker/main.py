@@ -18,7 +18,6 @@ from text_formatter import (
     format_transcription,
     is_model_loaded as is_formatter_model_loaded,
     model_path,
-    warm_formatter,
 )
 
 
@@ -283,10 +282,8 @@ def main():
         )
         print("[ASR] No model loaded yet.", flush=True)
 
-        if os.environ.get("SKRIPT_FORMATTER_ENABLED") == "1" and model_path().is_file():
-            threading.Thread(target=warm_formatter, daemon=True).start()
-
         shutdown_started = threading.Event()
+        parent_pid = os.getppid()
 
         def handle_shutdown(signum, frame):
             if shutdown_started.is_set():
@@ -304,8 +301,19 @@ def main():
                 daemon=True,
             ).start()
 
+        def monitor_parent():
+            while not shutdown_started.wait(2):
+                if os.getppid() != parent_pid:
+                    print(
+                        "[ASR] Parent Skript process exited; shutting down.",
+                        flush=True,
+                    )
+                    handle_shutdown(None, None)
+                    return
+
         signal.signal(signal.SIGTERM, handle_shutdown)
         signal.signal(signal.SIGINT, handle_shutdown)
+        threading.Thread(target=monitor_parent, daemon=True).start()
 
         try:
             server.serve_forever()

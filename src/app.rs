@@ -97,7 +97,7 @@ pub fn run_settings(
     // microphones appear without restarting Skript.
     let weak = ui.as_weak();
     let microphone_timer = Timer::default();
-    microphone_timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
+    microphone_timer.start(TimerMode::Repeated, Duration::from_secs(2), move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
@@ -241,7 +241,7 @@ pub fn run_settings(
     let weak = ui.as_weak();
     let timer = Timer::default();
 
-    timer.start(TimerMode::Repeated, Duration::from_millis(100), move || {
+    timer.start(TimerMode::Repeated, Duration::from_millis(200), move || {
         while let Ok(event) = ui_events.try_recv() {
             match event {
                 UiEvent::ShowSettings => {

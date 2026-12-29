@@ -40,7 +40,6 @@ export default class SkriptOverlay extends Extension {
 
         this._createOverlay();
         this._startSocketServer();
-        this._startWatchdog();
 
         log('[Skript] Overlay service enabled');
     }
@@ -154,17 +153,6 @@ export default class SkriptOverlay extends Extension {
             }
         );
 
-        this._animationId = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT,
-            16,
-            () => {
-                if (this._stopping || !this._pill)
-                    return GLib.SOURCE_REMOVE;
-
-                this._animate();
-                return GLib.SOURCE_CONTINUE;
-            }
-        );
     }
 
     _getThemePalette() {
@@ -255,11 +243,50 @@ export default class SkriptOverlay extends Extension {
     _enterState(state) {
         this._animationState = state;
         this._stateEnteredAt = GLib.get_monotonic_time();
+
+        if (state !== 'hidden') {
+            this._startAnimation();
+            this._startWatchdog();
+        }
+    }
+
+    _startAnimation() {
+        if (this._animationId !== null || this._stopping)
+            return;
+
+        this._lastAnimationAt = 0;
+        this._animationId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT,
+            16,
+            () => {
+                if (this._stopping || !this._pill) {
+                    this._animationId = null;
+                    return GLib.SOURCE_REMOVE;
+                }
+
+                this._animate();
+
+                if (this._animationState === 'hidden') {
+                    this._animationId = null;
+                    this._stopWatchdog();
+                    return GLib.SOURCE_REMOVE;
+                }
+
+                return GLib.SOURCE_CONTINUE;
+            }
+        );
+    }
+
+    _stopAnimation() {
+        if (this._animationId !== null) {
+            GLib.Source.remove(this._animationId);
+            this._animationId = null;
+        }
+        this._lastAnimationAt = 0;
     }
 
     _animate() {
         const now = GLib.get_monotonic_time();
-        const previousState = this._animationState;
         const elapsedSinceFrame = this._lastAnimationAt === 0
             ? 16
             : Math.max(0, Math.min(100, (now - this._lastAnimationAt) / 1000));
@@ -269,10 +296,6 @@ export default class SkriptOverlay extends Extension {
         this._phase += elapsedSinceFrame * (0.075 / 40);
 
         this._advanceState(now);
-
-        if (this._animationState === 'hidden' && previousState === 'hidden')
-            return;
-
         this._render(now, elapsedSinceFrame);
     }
 
@@ -602,12 +625,23 @@ export default class SkriptOverlay extends Extension {
     // ----------------------------------------
 
     _startWatchdog() {
+        if (this._watchdogId !== null || this._stopping)
+            return;
+
+        this._lastHeartbeat = GLib.get_monotonic_time();
         this._watchdogId = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT,
             1000,
             () => {
-                if (this._stopping)
+                if (this._stopping) {
+                    this._watchdogId = null;
                     return GLib.SOURCE_REMOVE;
+                }
+
+                if (this._animationState === 'hidden') {
+                    this._watchdogId = null;
+                    return GLib.SOURCE_REMOVE;
+                }
 
                 if (this._lastHeartbeat === 0)
                     return GLib.SOURCE_CONTINUE;
@@ -615,16 +649,26 @@ export default class SkriptOverlay extends Extension {
                 const elapsed =
                     GLib.get_monotonic_time() - this._lastHeartbeat;
 
-                if (elapsed > 3_000_000) {
+                if (elapsed > 4_000_000) {
                     log('[Skript] Heartbeat lost. Hiding stale overlay.');
 
                     this._lastHeartbeat = 0;
                     this._hideImmediately();
+                    this._watchdogId = null;
+                    return GLib.SOURCE_REMOVE;
                 }
 
                 return GLib.SOURCE_CONTINUE;
             }
         );
+    }
+
+    _stopWatchdog() {
+        if (this._watchdogId !== null) {
+            GLib.Source.remove(this._watchdogId);
+            this._watchdogId = null;
+        }
+        this._lastHeartbeat = 0;
     }
 
     // ----------------------------------------
@@ -805,6 +849,9 @@ export default class SkriptOverlay extends Extension {
         for (const dot of this._dots)
             dot.remove_all_transitions();
 
+        this._stopAnimation();
+        this._stopWatchdog();
+
         this._animationState = 'hidden';
         this._stateEnteredAt = GLib.get_monotonic_time();
         this._lastAnimationAt = 0;
@@ -856,17 +903,9 @@ export default class SkriptOverlay extends Extension {
             }
         }
 
-        // Stop watchdog.
-        if (this._watchdogId !== null) {
-            GLib.Source.remove(this._watchdogId);
-            this._watchdogId = null;
-        }
-
-        // Stop animation loop.
-        if (this._animationId !== null) {
-            GLib.Source.remove(this._animationId);
-            this._animationId = null;
-        }
+        // Stop watchdog and animation loop.
+        this._stopWatchdog();
+        this._stopAnimation();
 
         // Disconnect monitor listener.
         if (this._monitorChangedId !== null) {

@@ -36,6 +36,16 @@ const EXTENSION_ID: &str = "skript-overlay@local";
 const APP_ID: &str = "io.github.rudrajeetcodes.skript";
 const DEFAULT_MICROPHONE: &str = "Default Microphone";
 const MAX_RECORDING_DURATION: Duration = Duration::from_secs(120);
+const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+fn worker_idle_timeout() -> Duration {
+    env::var("SKRIPT_WORKER_IDLE_SECONDS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|seconds| *seconds > 0)
+        .map(Duration::from_secs)
+        .unwrap_or(WORKER_IDLE_TIMEOUT)
+}
 const RELEASES_PAGE_URL: &str = "https://github.com/RudrajeetCodes/Skript/releases/latest";
 const RELEASE_TAG_URL_PREFIX: &str = "https://raw.githubusercontent.com/RudrajeetCodes/Skript/";
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -448,6 +458,21 @@ fn start_overlay_heartbeat(overlay: Arc<OverlayClient>) -> JoinHandle<()> {
     })
 }
 
+fn start_overlay_heartbeat_if_needed(
+    heartbeat_task: &mut Option<JoinHandle<()>>,
+    overlay: &Arc<OverlayClient>,
+) {
+    if heartbeat_task.is_none() {
+        *heartbeat_task = Some(start_overlay_heartbeat(Arc::clone(overlay)));
+    }
+}
+
+fn stop_overlay_heartbeat(heartbeat_task: &mut Option<JoinHandle<()>>) {
+    if let Some(task) = heartbeat_task.take() {
+        task.abort();
+    }
+}
+
 fn shortcut_generation() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -559,6 +584,7 @@ async fn stop_recording(
     is_recording: &mut bool,
     recorder: &mut Option<AudioRecorder>,
     waveform_task: &mut Option<JoinHandle<()>>,
+    heartbeat_task: &mut Option<JoinHandle<()>>,
     recording_deadline: &mut Option<Instant>,
 ) {
     *is_recording = false;
@@ -567,6 +593,8 @@ async fn stop_recording(
     if let Some(task) = waveform_task.take() {
         task.abort();
     }
+
+    stop_overlay_heartbeat(heartbeat_task);
 
     if let Some(audio_recorder) = recorder.take() {
         let _ = audio_recorder.stop();
@@ -693,13 +721,17 @@ pub async fn run_with_commands(
     println!("[Skript] Ctrl + Shift + S opens Settings.");
     println!("[Skript] Ctrl + Q quits Skript.");
 
-    let heartbeat_task = start_overlay_heartbeat(Arc::clone(&overlay));
+    let mut heartbeat_task: Option<JoinHandle<()>> = None;
     let mut lock_events = spawn_lock_watchers();
 
     let mut is_recording = false;
     let mut recorder: Option<AudioRecorder> = None;
     let mut waveform_task: Option<JoinHandle<()>> = None;
     let mut recording_deadline: Option<Instant> = None;
+    let mut last_activity = Instant::now();
+    let idle_timeout = worker_idle_timeout();
+    let idle_check_interval = Duration::from_secs(idle_timeout.as_secs().clamp(1, 60));
+    let mut worker_idle_tick = tokio::time::interval(idle_check_interval);
 
     loop {
         tokio::select! {
@@ -895,6 +927,10 @@ pub async fn run_with_commands(
                             println!("[Skript] RECORDING START");
 
                             overlay.send("START").await;
+                            start_overlay_heartbeat_if_needed(
+                                &mut heartbeat_task,
+                                &overlay,
+                            );
                             send_status(
                                 &ui_events,
                                 RuntimeStatusKind::Recording,
@@ -1065,6 +1101,9 @@ pub async fn run_with_commands(
                             );
                         }
                     }
+
+                    stop_overlay_heartbeat(&mut heartbeat_task);
+                    last_activity = Instant::now();
                 }
             }
 
@@ -1079,9 +1118,11 @@ pub async fn run_with_commands(
                         &mut is_recording,
                         &mut recorder,
                         &mut waveform_task,
+                        &mut heartbeat_task,
                         &mut recording_deadline,
                     )
                     .await;
+                    last_activity = Instant::now();
                     send_status(
                         &ui_events,
                         RuntimeStatusKind::Idle,
@@ -1098,16 +1139,26 @@ pub async fn run_with_commands(
                         &mut is_recording,
                         &mut recorder,
                         &mut waveform_task,
+                        &mut heartbeat_task,
                         &mut recording_deadline,
                     )
                     .await;
+                    last_activity = Instant::now();
                     send_status(
                         &ui_events,
                         RuntimeStatusKind::Idle,
                         "Ready to record",
                     );
                 } else {
+                    stop_overlay_heartbeat(&mut heartbeat_task);
                     overlay.send("STOP").await;
+                }
+            }
+
+            _ = worker_idle_tick.tick() => {
+                if !is_recording && last_activity.elapsed() >= idle_timeout {
+                    asr_worker.stop_for_idle().await;
+                    last_activity = Instant::now();
                 }
             }
 
@@ -1128,7 +1179,7 @@ pub async fn run_with_commands(
         let _ = audio_recorder.stop();
     }
 
-    heartbeat_task.abort();
+    stop_overlay_heartbeat(&mut heartbeat_task);
 
     overlay.send("STOP").await;
 

@@ -303,6 +303,17 @@ impl AsrWorker {
         self.send_status_request().await
     }
 
+    pub async fn stop_for_idle(&self) {
+        let mut child = self.child.lock().await;
+
+        if child.try_wait().ok().flatten().is_some() {
+            return;
+        }
+
+        println!("[Skript] Stopping idle Python ASR worker to release resources...");
+        Self::terminate_worker(&mut child).await;
+    }
+
     async fn send_transcription(&self, audio: &ProcessedAudio, mode: &str) -> WorkerResult<String> {
         timeout(REQUEST_TIMEOUT, async {
             let mut stream = UnixStream::connect(&self.socket_path).await?;
