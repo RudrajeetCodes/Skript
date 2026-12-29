@@ -50,7 +50,8 @@ cleanup() {
 trap cleanup EXIT
 status=0
 if mkdir -p "$cache_dir" && tmp_dir="$(mktemp -d "$cache_dir/skript-update.XXXXXX")"; then
-    if curl -fL --retry 3 -o "$tmp_dir/install.sh" __INSTALLER_URL__; then
+    if curl -fL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 \
+        -o "$tmp_dir/install.sh" __INSTALLER_URL__; then
         chmod +x "$tmp_dir/install.sh"
         "$tmp_dir/install.sh" || status=$?
     else

@@ -16,17 +16,23 @@ jobs:
       - name: Determine release tag
         id: release
         run: |
+          version="$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)"
+          [[ -n "${version}" ]] || { echo "Could not read Cargo.toml version" >&2; exit 1; }
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             tag="${GITHUB_REF_NAME}"
+            [[ "${tag}" == "v${version}" ]] || {
+              echo "Tag ${tag} does not match Cargo.toml version v${version}" >&2
+              exit 1
+            }
           else
-            version="$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)"
             tag="v${version}"
           fi
-          [[ -n "${tag}" && "${tag}" != "v" ]] || { echo "Could not determine release tag" >&2; exit 1; }
           echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
       - uses: dtolnay/rust-toolchain@stable
       - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libfontconfig1-dev libfreetype6-dev pkg-config curl
+      - name: Run tests
+        run: cargo test --locked
       - name: Build release archive and checksum
         run: ./scripts/build-release.sh
       - name: Verify release artifacts
@@ -44,13 +50,27 @@ jobs:
           grep -Fq 'skript-linux-x86_64/gnome-extension/skript-overlay@local/extension.js' /tmp/release-archive-contents.txt
           grep -Fq 'skript-linux-x86_64/gnome-extension/skript-overlay@local/metadata.json' /tmp/release-archive-contents.txt
           grep -Fq 'skript-linux-x86_64/assets/icon.png' /tmp/release-archive-contents.txt
+          for size in 64x64 128x128 256x256; do
+            grep -Fq "skript-linux-x86_64/assets/icons/hicolor/${size}/apps/skript.png" /tmp/release-archive-contents.txt
+          done
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ steps.release.outputs.tag }}"
-          gh release create "${tag}" \
-            dist/skript-linux-x86_64.tar.gz dist/skript-linux-x86_64.tar.gz.sha256 \
-            dist/skript-format-model.gguf dist/skript-format-model.gguf.sha256 \
-            --title "Skript ${tag}" \
-            --notes "Linux x86_64 release. Includes the offline MSpider3/whisper-hindi2hinglish-swift-ct2 CTranslate2 INT8 speech model and a separately checksummed 1.1 GB Qwen2.5-1.5B-Instruct Q4_K_M local text-formatting model. See README.md and MODEL-LICENSE.md for details and model attribution/licensing."
+          assets=(
+            dist/skript-linux-x86_64.tar.gz
+            dist/skript-linux-x86_64.tar.gz.sha256
+            dist/skript-format-model.gguf
+            dist/skript-format-model.gguf.sha256
+          )
+          notes="Linux x86_64 release. Includes the light/dark theme settings UI, updated quill icons, the offline MSpider3/whisper-hindi2hinglish-swift-ct2 CTranslate2 INT8 speech model, and a separately checksummed 1.1 GB Qwen2.5-1.5B-Instruct Q4_K_M local text-formatting model. See README.md and MODEL-LICENSE.md for details and model attribution/licensing."
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            gh release upload "${tag}" "${assets[@]}" --clobber
+            gh release edit "${tag}" --title "Skript ${tag}" --notes "${notes}"
+          else
+            gh release create "${tag}" "${assets[@]}" \
+              --target "${GITHUB_SHA}" \
+              --title "Skript ${tag}" \
+              --notes "${notes}"
+          fi

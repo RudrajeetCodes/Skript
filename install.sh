@@ -11,8 +11,13 @@ MANIFEST="${STATE}/manifest"
 BIN="${HOME}/.local/bin"
 DESKTOP="${HOME}/.local/share/applications"
 DESKTOP_FILE="${DESKTOP}/${APP_ID}.desktop"
-ICON_DIR="${HOME}/.local/share/icons/hicolor/256x256/apps"
+ICON_BASE="${HOME}/.local/share/icons/hicolor"
+ICON_DIR="${ICON_BASE}/256x256/apps"
+ICON_DIR_128="${ICON_BASE}/128x128/apps"
+ICON_DIR_64="${ICON_BASE}/64x64/apps"
 ICON_FILE="${ICON_DIR}/${APP_ID}.png"
+ICON_FILE_128="${ICON_DIR_128}/${APP_ID}.png"
+ICON_FILE_64="${ICON_DIR_64}/${APP_ID}.png"
 EXT="${HOME}/.local/share/gnome-shell/extensions/${APP}"
 URL="https://github.com/RudrajeetCodes/Skript/releases/latest/download/${PKG}.tar.gz"
 RELEASE_BASE="https://github.com/RudrajeetCodes/Skript/releases/latest/download"
@@ -28,6 +33,7 @@ SNAP=""
 ACTIVE=0
 CREATED_DROPIN=0
 MANIFEST_EXISTED=0
+EXT_WAS_ENABLED=0
 SOCKET=""
 
 log() { echo "[Skript] $*"; }
@@ -115,6 +121,11 @@ rollback() {
         sudo systemctl daemon-reload || true
         rm -f "${STATE}/created-ydotool-dropin"
     fi
+
+    if [[ "$EXT_WAS_ENABLED" == 1 ]] &&
+       command -v gnome-extensions >/dev/null 2>&1; then
+        gnome-extensions enable "$APP" >/dev/null 2>&1 || true
+    fi
 }
 
 cleanup() {
@@ -161,8 +172,11 @@ else
     [[ "$ARCHIVE_URL" =~ ^https://github\.com/RudrajeetCodes/Skript/releases/download/[^/]+/${PKG}\.tar\.gz$ ]] ||
         die "Could not resolve the latest release archive URL."
     RELEASE_BASE="${ARCHIVE_URL%/*}"
-    curl -fLsS --retry 3 "$ARCHIVE_URL" -o "$ARCHIVE"
-    curl -fLsS --retry 3 "${ARCHIVE_URL}.sha256" -o "$CHECKSUM"
+    curl -fLsS --retry 5 --retry-all-errors --retry-delay 2 \
+        --connect-timeout 20 --speed-time 120 --speed-limit 1000 \
+        "$ARCHIVE_URL" -o "$ARCHIVE"
+    curl -fLsS --retry 5 --retry-all-errors --retry-delay 2 \
+        --connect-timeout 20 "${ARCHIVE_URL}.sha256" -o "$CHECKSUM"
 fi
 
 (cd "$TMP" && sha256sum -c "${PKG}.tar.gz.sha256") ||
@@ -177,6 +191,12 @@ PACKAGE="${TMP}/extract/${PKG}"
 [[ -f "${PACKAGE}/LICENSE" ]] || die "LICENSE missing."
 [[ -f "${PACKAGE}/MODEL-LICENSE.md" ]] || die "Model license missing."
 [[ -s "${PACKAGE}/assets/icon.png" ]] || die "Application icon missing."
+[[ -s "${PACKAGE}/assets/icons/hicolor/64x64/apps/skript.png" ]] ||
+    die "64x64 application icon missing."
+[[ -s "${PACKAGE}/assets/icons/hicolor/128x128/apps/skript.png" ]] ||
+    die "128x128 application icon missing."
+[[ -s "${PACKAGE}/assets/icons/hicolor/256x256/apps/skript.png" ]] ||
+    die "256x256 application icon missing."
 [[ -f "${PACKAGE}/worker/text_formatter.py" ]] || die "Text formatter missing."
 [[ -f "${PACKAGE}/worker/requirements.txt" ]] || die "Python requirements missing."
 [[ -s "${PACKAGE}/models/formatter/LICENSE" ]] || die "Qwen model license text missing."
@@ -320,6 +340,8 @@ TARGETS=(
     "${DESKTOP}/skript.desktop"
     "${DESKTOP}/${APP_ID}.desktop"
     "${ICON_FILE}"
+    "${ICON_FILE_128}"
+    "${ICON_FILE_64}"
     "$EXT"
 )
 for f in "${MODELS[@]}"; do
@@ -361,7 +383,8 @@ for target in "${TARGETS[@]}"; do
 done
 
 log "Installing application..."
-mkdir -p "${ROOT}/bin" "${ROOT}/worker" "${ROOT}/models/hinglish/ct2/int8" "${ROOT}/models/formatter" "${ICON_DIR}"
+mkdir -p "${ROOT}/bin" "${ROOT}/worker" "${ROOT}/models/hinglish/ct2/int8" "${ROOT}/models/formatter" \
+    "${ICON_DIR}" "${ICON_DIR_128}" "${ICON_DIR_64}"
 
 install -m 755 "${PACKAGE}/bin/skript" "${ROOT}/bin/skript"
 install -m 644 "${PACKAGE}/worker/main.py" "${ROOT}/worker/main.py"
@@ -369,7 +392,9 @@ install -m 644 "${PACKAGE}/worker/text_formatter.py" "${ROOT}/worker/text_format
 install -m 644 "${PACKAGE}/models/formatter/LICENSE" "${ROOT}/models/formatter/LICENSE"
 install -m 644 "${PACKAGE}/LICENSE" "${ROOT}/LICENSE"
 install -m 644 "${PACKAGE}/MODEL-LICENSE.md" "${ROOT}/MODEL-LICENSE.md"
-install -m 644 "${PACKAGE}/assets/icon.png" "${ICON_FILE}"
+install -m 644 "${PACKAGE}/assets/icons/hicolor/256x256/apps/skript.png" "${ICON_FILE}"
+install -m 644 "${PACKAGE}/assets/icons/hicolor/128x128/apps/skript.png" "${ICON_FILE_128}"
+install -m 644 "${PACKAGE}/assets/icons/hicolor/64x64/apps/skript.png" "${ICON_FILE_64}"
 
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t "${HOME}/.local/share/icons/hicolor" >/dev/null 2>&1 || true
@@ -424,6 +449,15 @@ fi
 EXT_STAGE="${TMP}/extension"
 mkdir -p "$EXT_STAGE" "$(dirname "$EXT")"
 cp -a "${PACKAGE}/gnome-extension/${APP}/." "$EXT_STAGE/"
+if command -v gnome-extensions >/dev/null 2>&1; then
+    if command -v gsettings >/dev/null 2>&1; then
+        ENABLED_LIST="$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null || true)"
+        if [[ "$ENABLED_LIST" == *"'${APP}'"* ]]; then
+            EXT_WAS_ENABLED=1
+        fi
+    fi
+    gnome-extensions disable "$APP" >/dev/null 2>&1 || true
+fi
 rm -rf "$EXT"
 mv "$EXT_STAGE" "$EXT"
 
@@ -433,7 +467,8 @@ mv "$EXT_STAGE" "$EXT"
 [[ -x "${ROOT}/bin/skript" ]] || die "Installed binary validation failed."
 [[ -x "${BIN}/skript" ]] || die "Installed launcher validation failed."
 [[ -f "$DESKTOP_FILE" ]] || die "Installed desktop entry validation failed."
-[[ -s "$ICON_FILE" ]] || die "Installed icon validation failed."
+[[ -s "$ICON_FILE" && -s "$ICON_FILE_128" && -s "$ICON_FILE_64" ]] ||
+    die "Installed icon validation failed."
 [[ -f "$EXT/extension.js" && -f "$EXT/metadata.json" ]] ||
     die "Installed GNOME extension validation failed."
 

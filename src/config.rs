@@ -9,7 +9,6 @@ const CONFIG_FILE: &str = "config.json";
 
 const DEFAULT_MICROPHONE: &str = "Default Microphone";
 const DEFAULT_KEYBIND: &str = "<Control><Shift>l";
-const FORMATTER_MODEL: &str = "models/formatter/qwen2.5-1.5b-instruct-q4_k_m.gguf";
 
 fn config_path() -> PathBuf {
     let base_dir = env::var_os("XDG_CONFIG_HOME")

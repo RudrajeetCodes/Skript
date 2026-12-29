@@ -35,6 +35,8 @@ allowed_target() {
         "${BIN}/skript" | \
         "${DESKTOP}/skript.desktop" | \
         "${DESKTOP}/io.github.rudrajeetcodes.skript.desktop" | \
+        "${HOME}/.local/share/icons/hicolor/64x64/apps/io.github.rudrajeetcodes.skript.png" | \
+        "${HOME}/.local/share/icons/hicolor/128x128/apps/io.github.rudrajeetcodes.skript.png" | \
         "${HOME}/.local/share/icons/hicolor/256x256/apps/io.github.rudrajeetcodes.skript.png" | \
         "${HOME}/.local/share/gnome-shell/extensions/${APP}" )
             return 0
@@ -131,8 +133,10 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t "${HOME}/.local/share/icons/hicolor" >/dev/null 2>&1 || true
 fi
-rmdir "${HOME}/.local/share/icons/hicolor/256x256/apps" 2>/dev/null || true
-rmdir "${HOME}/.local/share/icons/hicolor/256x256" 2>/dev/null || true
+for size in 64x64 128x128 256x256; do
+    rmdir "${HOME}/.local/share/icons/hicolor/${size}/apps" 2>/dev/null || true
+    rmdir "${HOME}/.local/share/icons/hicolor/${size}" 2>/dev/null || true
+done
 rmdir "${HOME}/.local/share/icons/hicolor" 2>/dev/null || true
 
 rm -rf -- "$STATE"

@@ -75,8 +75,22 @@ log "Validating project files..."
 [[ -f "${ROOT_DIR}/MODEL-LICENSE.md" ]] ||
     fail "Model license missing."
 
-[[ -s "${ROOT_DIR}/assets/icon.png" ]] ||
-    fail "Application icon missing."
+required_ui_assets=(
+    assets/icon.png
+    assets/logo.png
+    assets/header-art.png
+    assets/header-art-dark.png
+    assets/sidebar-art.png
+    assets/sidebar-art-dark.png
+    assets/fonts/PixelifySans.ttf
+    assets/icons/hicolor/64x64/apps/skript.png
+    assets/icons/hicolor/128x128/apps/skript.png
+    assets/icons/hicolor/256x256/apps/skript.png
+)
+for asset in "${required_ui_assets[@]}"; do
+    [[ -s "${ROOT_DIR}/${asset}" ]] ||
+        fail "Required UI asset missing: ${asset}"
+done
 
 [[ -s "${ROOT_DIR}/licenses/QWEN-APACHE-2.0.txt" ]] ||
     fail "Pinned Qwen Apache license text missing."
@@ -168,7 +182,9 @@ mkdir -p \
     "${PACKAGE_DIR}/worker" \
     "${PACKAGE_DIR}/models/hinglish/ct2/int8" \
     "${PACKAGE_DIR}/models/formatter" \
-    "${PACKAGE_DIR}/assets" \
+    "${PACKAGE_DIR}/assets/icons/hicolor/64x64/apps" \
+    "${PACKAGE_DIR}/assets/icons/hicolor/128x128/apps" \
+    "${PACKAGE_DIR}/assets/icons/hicolor/256x256/apps" \
     "${PACKAGE_DIR}/gnome-extension/skript-overlay@local"
 
 cp "${ROOT_DIR}/target/release/skript" \
@@ -187,6 +203,12 @@ cp "${ROOT_DIR}/licenses/QWEN-APACHE-2.0.txt" \
 cp "${ROOT_DIR}/LICENSE" "${PACKAGE_DIR}/"
 cp "${ROOT_DIR}/README.md" "${PACKAGE_DIR}/"
 cp "${ROOT_DIR}/assets/icon.png" "${PACKAGE_DIR}/assets/"
+cp "${ROOT_DIR}/assets/icons/hicolor/64x64/apps/skript.png" \
+    "${PACKAGE_DIR}/assets/icons/hicolor/64x64/apps/"
+cp "${ROOT_DIR}/assets/icons/hicolor/128x128/apps/skript.png" \
+    "${PACKAGE_DIR}/assets/icons/hicolor/128x128/apps/"
+cp "${ROOT_DIR}/assets/icons/hicolor/256x256/apps/skript.png" \
+    "${PACKAGE_DIR}/assets/icons/hicolor/256x256/apps/"
 
 cp -a "${EXTENSION_DIR}/." \
     "${PACKAGE_DIR}/gnome-extension/skript-overlay@local/"
@@ -230,6 +252,10 @@ done
 
 [[ -s "${PACKAGE_DIR}/assets/icon.png" ]] ||
     fail "Packaged application icon missing."
+for size in 64x64 128x128 256x256; do
+    [[ -s "${PACKAGE_DIR}/assets/icons/hicolor/${size}/apps/skript.png" ]] ||
+        fail "Packaged ${size} application icon missing."
+done
 
 log "Preparing output directory..."
 
@@ -289,6 +315,10 @@ grep -Fq "${PACKAGE_NAME}/gnome-extension/skript-overlay@local/metadata.json" "$
 
 grep -Fq "${PACKAGE_NAME}/assets/icon.png" "$ARCHIVE_LIST" ||
     fail "Archive is missing the application icon."
+for size in 64x64 128x128 256x256; do
+    grep -Fq "${PACKAGE_NAME}/assets/icons/hicolor/${size}/apps/skript.png" "$ARCHIVE_LIST" ||
+        fail "Archive is missing the ${size} application icon."
+done
 
 log "Generating SHA256 checksum..."
 

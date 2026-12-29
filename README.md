@@ -24,7 +24,7 @@ Skript is a lightweight, privacy-first, offline voice-to-text utility for Linux.
 - x86_64 architecture
 - Working microphone
 
-Windows is not supported in v1.1.0; it remains a future roadmap item.
+Windows is not supported in v1.2.0; it remains a future roadmap item.
 
 ## Installation
 
