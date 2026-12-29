@@ -14,7 +14,7 @@ Skript is a lightweight, privacy-first, offline voice-to-text utility for Linux.
 - Minimal GNOME recording overlay
 - Official desktop settings interface with microphone selection and system details
 - Automatic text insertion
-- CPU-based INT8 inference
+- CPU-based INT8 inference by default, with optional NVIDIA GPU acceleration for speech recognition (automatic CPU fallback)
 
 ## Requirements
 
@@ -23,6 +23,7 @@ Skript is a lightweight, privacy-first, offline voice-to-text utility for Linux.
 - Wayland
 - x86_64 architecture
 - Working microphone
+- Optional: NVIDIA GPU with CUDA 12 cuBLAS and cuDNN 9 libraries for GPU speech recognition (CPU works without them)
 
 Windows is not supported in v1.2.0; it remains a future roadmap item.
 
@@ -71,6 +72,19 @@ If your shell reports `skript: command not found`, run `~/.local/bin/skript` or 
 
 When online, Skript checks GitHub for a newer release at startup and periodically afterward. If one is available, Settings offers to open the installer in a terminal; choosing Skip version suppresses that version until a newer one is published. Quit and reopen Skript after updating. The check is skipped silently when GitHub cannot be reached.
 
+### Optional GPU acceleration
+
+Speech recognition uses the CPU by default. To use an NVIDIA GPU, install the
+optional CUDA 12 libraries into Skript's Python environment, restart Skript, and
+turn on **Use GPU** in **Settings → General → System Status**:
+
+```bash
+~/.local/share/skript/venv/bin/pip install -r ~/.local/share/skript/worker/requirements-gpu.txt
+```
+
+If the GPU libraries are missing or GPU inference fails, Skript automatically
+falls back to CPU and keeps transcribing. Text formatting remains CPU-only.
+
 ## Privacy
 
 Skript processes speech and formatting locally on your machine.
@@ -79,7 +93,7 @@ Skript processes speech and formatting locally on your machine.
 - No voice uploads.
 - No account required.
 - Audio stays on your machine.
-- Both English and Hinglish recognition use the bundled MSpider3/whisper-hindi2hinglish-swift-ct2 model (CTranslate2 INT8), which outputs Roman-script Hinglish and English. There is no separate English model.
+- Both English and Hinglish recognition use the bundled MSpider3/whisper-hindi2hinglish-swift-ct2 model (CTranslate2 INT8), which outputs Roman-script Hinglish and English. There is no separate English model. Optional GPU acceleration runs the same local model on the NVIDIA GPU; it does not send audio off the device.
 - Optional formatting uses a local Qwen2.5-1.5B-Instruct GGUF model on the CPU through llama.cpp. No transcript leaves the device.
 
 Internet access is required for the initial installation. Once installed, speech recognition and formatting work offline.
@@ -94,7 +108,7 @@ the spoken sample and is not guaranteed by the model's multilingual label.
 - Rust
 - Python
 - faster-whisper
-- CTranslate2
+- CTranslate2 (CPU or optional NVIDIA CUDA)
 - llama.cpp through `llama-cpp-python` (CPU backend)
 - Slint
 - GNOME Shell
@@ -138,3 +152,4 @@ installed at `~/.local/share/skript/models/formatter/LICENSE`.
 - If the GNOME overlay is unavailable, run `gnome-extensions enable skript-overlay@local`, then log out and back in if GNOME requests it.
 - If text is not inserted, confirm `ydotool.service` is active and `wl-clipboard` is installed.
 - If the selected microphone was disconnected, Skript logs the issue and falls back to the system default input. Choose an available device in Settings.
+- If **Use GPU** is enabled but the GPU status stays inactive, install the optional GPU libraries with the command under “Optional GPU acceleration” and restart Skript. CPU fallback remains available.

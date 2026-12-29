@@ -1,8 +1,10 @@
 
+import ctypes
 import json
 import os
 import signal
 import socketserver
+import sysconfig
 import threading
 from pathlib import Path
 
@@ -43,20 +45,64 @@ REQUIRED_MODEL_FILES = [
     "preprocessor_config.json",
 ]
 
-ASR_DEVICE = "cpu"
-ASR_COMPUTE_TYPE = "int8"
+GPU_REQUESTED = os.environ.get("SKRIPT_USE_GPU", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+GPU_COMPUTE_TYPE = os.environ.get("SKRIPT_GPU_COMPUTE_TYPE", "int8_float16")
 
+if GPU_REQUESTED:
+    try:
+        import ctranslate2
+
+        if ctranslate2.get_cuda_device_count() < 1:
+            print("[ASR] No CUDA device found; using CPU.", flush=True)
+            GPU_REQUESTED = False
+    except Exception as error:
+        print(f"[ASR] CUDA detection failed ({error}); using CPU.", flush=True)
+        GPU_REQUESTED = False
+
+ASR_DEVICE = "cuda" if GPU_REQUESTED else "cpu"
 model = None
 
 
-def load_model():
-    global model
+_gpu_libraries_preloaded = False
 
-    if model is not None:
-        return model
 
-    print("[ASR] Loading Hinglish INT8 model...", flush=True)
+def _preload_gpu_libraries():
+    global _gpu_libraries_preloaded
 
+    if _gpu_libraries_preloaded:
+        return
+    _gpu_libraries_preloaded = True
+
+    nvidia_dir = Path(sysconfig.get_paths()["purelib"]) / "nvidia"
+    libraries = [
+        ("cublas", "libcublas.so.12*"),
+        ("cublas", "libcublasLt.so.12*"),
+        ("cuda_nvrtc", "libnvrtc.so.12*"),
+        ("cudnn", "libcudnn.so.9*"),
+    ]
+
+    for package, pattern in libraries:
+        directory = nvidia_dir / package / "lib"
+        if not directory.is_dir():
+            continue
+        matches = sorted(directory.glob(pattern))
+        if not matches:
+            continue
+        try:
+            ctypes.CDLL(str(matches[0]), mode=ctypes.RTLD_GLOBAL)
+        except OSError as error:
+            print(
+                f"[ASR] Could not preload {matches[0].name}: {error}",
+                flush=True,
+            )
+
+
+def _load_model_files():
     if not MODEL_DIRECTORY.is_dir():
         raise FileNotFoundError(
             f"Local Hinglish model directory not found: {MODEL_DIRECTORY}"
@@ -70,15 +116,72 @@ def load_model():
                 f"Required model file missing: {model_file}"
             )
 
+
+def load_model():
+    global model, GPU_REQUESTED, ASR_DEVICE
+
+    if model is not None:
+        return model
+
+    _load_model_files()
+
+    if GPU_REQUESTED:
+        try:
+            _preload_gpu_libraries()
+            print("[ASR] Loading Hinglish model on GPU...", flush=True)
+            model = WhisperModel(
+                str(MODEL_DIRECTORY),
+                device="cuda",
+                compute_type=GPU_COMPUTE_TYPE,
+            )
+            ASR_DEVICE = "cuda"
+            print("[ASR] Hinglish model loaded on GPU.", flush=True)
+            return model
+        except Exception as error:
+            print(
+                f"[ASR] GPU unavailable ({error}); falling back to CPU.",
+                flush=True,
+            )
+            model = None
+            GPU_REQUESTED = False
+            ASR_DEVICE = "cpu"
+
+    print("[ASR] Loading Hinglish INT8 model...", flush=True)
     model = WhisperModel(
         str(MODEL_DIRECTORY),
-        device=ASR_DEVICE,
-        compute_type=ASR_COMPUTE_TYPE,
+        device="cpu",
+        compute_type="int8",
     )
+    ASR_DEVICE = "cpu"
 
     print("[ASR] Hinglish model loaded.", flush=True)
 
     return model
+
+
+def _transcribe(recognizer, audio):
+    segments, info = recognizer.transcribe(
+        audio,
+        language="en",
+        beam_size=1,
+        without_timestamps=True,
+    )
+
+    transcription = "".join(segment.text for segment in segments).strip()
+    return transcription, info
+
+
+def fallback_to_cpu(error):
+    global model, GPU_REQUESTED, ASR_DEVICE
+
+    print(
+        f"[ASR] GPU transcription failed ({error}); falling back to CPU.",
+        flush=True,
+    )
+    model = None
+    GPU_REQUESTED = False
+    ASR_DEVICE = "cpu"
+    return load_model()
 
 
 def read_exact(stream, size):
@@ -219,16 +322,13 @@ class ASRHandler(socketserver.StreamRequestHandler):
 
                 # Let Whisper identify English-only speech while retaining
                 # code-switching for Hinglish. Formatter output is Roman Hindi.
-                segments, info = recognizer.transcribe(
-                    audio,
-                    language="en",
-                    beam_size=1,
-                    without_timestamps=True,
-                )
-
-                transcription = "".join(
-                    segment.text for segment in segments
-                ).strip()
+                try:
+                    transcription, info = _transcribe(recognizer, audio)
+                except Exception as error:
+                    if ASR_DEVICE != "cuda":
+                        raise
+                    recognizer = fallback_to_cpu(error)
+                    transcription, info = _transcribe(recognizer, audio)
 
                 self.respond({
                     "status": "ok",

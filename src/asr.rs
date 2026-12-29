@@ -174,6 +174,14 @@ impl AsrWorker {
                     "0"
                 },
             )
+            .env(
+                "SKRIPT_USE_GPU",
+                if crate::hotkey::gpu_acceleration_enabled() {
+                    "1"
+                } else {
+                    "0"
+                },
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
@@ -312,6 +320,19 @@ impl AsrWorker {
 
         println!("[Skript] Stopping idle Python ASR worker to release resources...");
         Self::terminate_worker(&mut child).await;
+    }
+
+    pub async fn restart(&self) -> WorkerResult<WorkerStatus> {
+        let mut child = self.child.lock().await;
+        Self::terminate_worker(&mut child).await;
+        *child = Self::spawn_worker(
+            &self.socket_path,
+            &self.worker_script,
+            &self.data_dir,
+            &self.python_path,
+        )
+        .await?;
+        self.send_status_request().await
     }
 
     async fn send_transcription(&self, audio: &ProcessedAudio, mode: &str) -> WorkerResult<String> {

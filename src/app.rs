@@ -10,29 +10,44 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::hotkey::{BackendCommand, UiEvent};
 use std::process::{Command, Stdio};
 
+fn play_sound(sound_paths: &[&str]) {
+    let paths: Vec<String> = sound_paths.iter().map(|s| (*s).to_string()).collect();
+    std::thread::spawn(move || {
+        for path in &paths {
+            if !std::path::Path::new(path).exists() {
+                continue;
+            }
+            for binary in &["paplay", "aplay", "canberra-gtk-play"] {
+                if let Ok(mut child) = Command::new(binary)
+                    .arg(path)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                {
+                    let _ = child.wait();
+                    return;
+                }
+            }
+        }
+    });
+}
+
+fn play_ui_click() {
+    let local_click = format!("{}/assets/sounds/click.wav", env!("CARGO_MANIFEST_DIR"));
+    play_sound(&[
+        local_click.as_str(),
+        "/usr/share/skript/assets/sounds/click.wav",
+        "/usr/share/sounds/freedesktop/stereo/message.oga",
+        "/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga",
+    ]);
+}
+
 fn play_ui_sound() {
-    let sound_paths = [
-        "/usr/share/sounds/freedesktop/stereo/bell.oga",
+    play_sound(&[
         "/usr/share/sounds/freedesktop/stereo/complete.oga",
         "/usr/share/sounds/freedesktop/stereo/dialog-information.oga",
         "/usr/share/sounds/freedesktop/stereo/camera-shutter.oga",
-    ];
-    for path in &sound_paths {
-        if !std::path::Path::new(path).exists() {
-            continue;
-        }
-        for binary in &["paplay", "aplay", "canberra-gtk-play"] {
-            if let Ok(mut child) = Command::new(binary)
-                .arg(path)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            {
-                let _ = child.wait();
-                return;
-            }
-        }
-    }
+    ]);
 }
 
 pub fn run() -> Result<(), slint::PlatformError> {
@@ -92,6 +107,7 @@ pub fn run_settings(
     let initial_dark_mode = crate::config::load_dark_mode();
     ui.set_dark_mode(initial_dark_mode);
     let _ = commands.send(BackendCommand::SetDarkMode(initial_dark_mode));
+    ui.set_gpu_enabled(crate::config::load_gpu_enabled());
 
     // Refresh the microphone list while Settings is open so newly plugged
     // microphones appear without restarting Skript.
@@ -142,7 +158,7 @@ pub fn run_settings(
     });
 
     ui.on_processing_toggled(|enabled| {
-        play_ui_sound();
+        play_ui_click();
         if let Err(error) = crate::config::save_processing(enabled) {
             eprintln!("[Skript] Could not save local formatting setting: {error}");
         } else {
@@ -153,9 +169,23 @@ pub fn run_settings(
         }
     });
 
+    let commands_for_gpu = commands.clone();
+    ui.on_gpu_toggled(move |enabled| {
+        play_ui_click();
+        if let Err(error) = crate::config::save_gpu_enabled(enabled) {
+            eprintln!("[Skript] Could not save GPU acceleration setting: {error}");
+            return;
+        }
+        println!(
+            "[Skript] GPU acceleration {}.",
+            if enabled { "enabled" } else { "disabled" }
+        );
+        let _ = commands_for_gpu.send(BackendCommand::SetGpuEnabled(enabled));
+    });
+
     let commands_for_theme = commands.clone();
     ui.on_dark_mode_toggled(move |enabled| {
-        play_ui_sound();
+        play_ui_click();
         let _ = commands_for_theme.send(BackendCommand::SetDarkMode(enabled));
         if let Err(error) = crate::config::save_dark_mode(enabled) {
             eprintln!("[Skript] Could not save appearance setting: {error}");
@@ -208,7 +238,7 @@ pub fn run_settings(
     });
 
     ui.on_tab_selected(move |_| {
-        play_ui_sound();
+        play_ui_click();
     });
 
     // Close settings window.

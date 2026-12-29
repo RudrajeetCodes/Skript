@@ -125,3 +125,16 @@ pub fn save_processing(enabled: bool) -> Result<(), Box<dyn std::error::Error + 
     config["processing"] = json!(enabled);
     save_config(&config)
 }
+
+pub fn load_gpu_enabled() -> bool {
+    load_config()
+        .get("gpu_enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+pub fn save_gpu_enabled(enabled: bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut config = load_config();
+    config["gpu_enabled"] = json!(enabled);
+    save_config(&config)
+}

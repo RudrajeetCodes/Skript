@@ -38,6 +38,13 @@ const DEFAULT_MICROPHONE: &str = "Default Microphone";
 const MAX_RECORDING_DURATION: Duration = Duration::from_secs(120);
 const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
+pub(crate) fn gpu_acceleration_enabled() -> bool {
+    env::var("SKRIPT_USE_GPU")
+        .ok()
+        .map(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or_else(crate::config::load_gpu_enabled)
+}
+
 fn worker_idle_timeout() -> Duration {
     env::var("SKRIPT_WORKER_IDLE_SECONDS")
         .ok()
@@ -260,6 +267,7 @@ pub enum BackendCommand {
     Quit,
     SetKeybind(String),
     SetDarkMode(bool),
+    SetGpuEnabled(bool),
     OpenUpdate,
     SkipUpdate(String),
 }
@@ -773,6 +781,24 @@ pub async fn run_with_commands(
                         overlay
                             .send(if dark { "THEME:DARK" } else { "THEME:LIGHT" })
                             .await;
+                    }
+                    BackendCommand::SetGpuEnabled(enabled) => {
+                        println!(
+                            "[Skript] Applying GPU acceleration: {}.",
+                            if enabled { "enabled" } else { "disabled" }
+                        );
+                        match asr_worker.restart().await {
+                            Ok(status) => {
+                                let _ = ui_events.send(UiEvent::WorkerStatus {
+                                    gpu_active: status.gpu_active,
+                                    model_loaded: status.model_loaded,
+                                });
+                            }
+                            Err(error) => {
+                                eprintln!("[Skript] Could not restart ASR worker: {error}");
+                            }
+                        }
+                        last_activity = Instant::now();
                     }
                     BackendCommand::SetKeybind(new_keybind) => {
                         if is_recording {

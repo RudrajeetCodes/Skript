@@ -196,6 +196,8 @@ cp "${ROOT_DIR}/worker/text_formatter.py" \
     "${PACKAGE_DIR}/worker/"
 cp "${ROOT_DIR}/worker/requirements.txt" \
     "${PACKAGE_DIR}/worker/"
+cp "${ROOT_DIR}/worker/requirements-gpu.txt" \
+    "${PACKAGE_DIR}/worker/"
 
 cp "${ROOT_DIR}/MODEL-LICENSE.md" "${PACKAGE_DIR}/"
 cp "${ROOT_DIR}/licenses/QWEN-APACHE-2.0.txt" \
@@ -238,6 +240,8 @@ done
     fail "Packaged text formatter missing."
 [[ -f "${PACKAGE_DIR}/worker/requirements.txt" ]] ||
     fail "Packaged Python requirements missing."
+[[ -f "${PACKAGE_DIR}/worker/requirements-gpu.txt" ]] ||
+    fail "Packaged optional GPU requirements missing."
 [[ -f "${PACKAGE_DIR}/LICENSE" ]] ||
     fail "Packaged project license missing."
 [[ -f "${PACKAGE_DIR}/MODEL-LICENSE.md" ]] ||

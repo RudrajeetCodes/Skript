@@ -6,51 +6,54 @@ export { RecordingOverlay as Overlay }
 global Theme {
     // true = dark, false = light. Bound to SettingsWindow.dark-mode.
     in-out property <bool> dark: false;
+    // Animated by SettingsWindow so every theme color transitions smoothly.
+    // Note: Slint's a.mix(b, t) returns a * t + b * (1 - t), so 1.0 = light, 0.0 = dark.
+    in-out property <float> blend: 1.0;
 
-    out property <color> text: dark ? #f1f4ff : #151a36;
-    out property <color> sub: dark ? #c1c8e6 : #323b60;
-    out property <color> sub2: dark ? #aab2d4 : #596080;
-    out property <color> sub3: dark ? #8a93bb : #777b98;
-    out property <color> icon: dark ? #dfe4ff : #27305a;
-    out property <color> win: dark ? #0e1326 : #faf9ff;
-    out property <color> win-border: dark ? #2a3253 : #c5c6dc;
-    out property <color> sidebar: dark ? #111830e6 : #f4f3fdd9;
-    out property <color> card: dark ? #141b34e6 : #fbfaffd6;
-    out property <color> card-border: dark ? #2a3355 : #dddcefc4;
-    out property <color> shadow: dark ? #00000070 : #3a3a801a;
-    out property <color> pshadow: dark ? #000000a0 : #1c21402e;
-    out property <color> bubble: dark ? #1b2243 : #f0eefb;
-    out property <color> sep: dark ? #29315a : #dcdbec;
-    out property <color> hover: dark ? #1b2447 : #e8e6f8;
-    out property <color> nav-on: dark ? #2b60d3 : #4489f5;
-    out property <color> quit: dark ? #ff8a96 : #b85c67;
-    out property <color> hero-a: dark ? #161d3ce6 : #f6f5ffd9;
-    out property <color> hero-b: dark ? #1a2350e6 : #e8ecfdd4;
-    out property <color> hero-border: dark ? #303b72 : #c3ccf5d0;
-    out property <color> kb-bg: dark ? #17214a : #edf1ff;
-    out property <color> kb-border: dark ? #3d5190 : #8fb0f8;
-    out property <color> kb-text: dark ? #dfe8ff : #1d3fc0;
-    out property <color> btn-bg: dark ? #1a2347 : #f1f0fd;
-    out property <color> btn-fg: dark ? #dfe6ff : #1b2590;
-    out property <color> menu: dark ? #141b34f5 : #fdfdfff0;
-    out property <color> panel: dark ? #121935f5 : #faf9fff0;
-    out property <color> ok-fg: dark ? #74f0a2 : #13753a;
-    out property <color> ok-bg: dark ? #12391f : #dcf8e4;
-    out property <color> neu-bg: dark ? #252d52 : #e4e2f5;
-    out property <color> err-fg: dark ? #ff9fa0 : #a32626;
-    out property <color> err-bg: dark ? #4a1b22 : #fde3e3;
-    out property <color> proc-fg: dark ? #92bbff : #2a5db0;
-    out property <color> proc-bg: dark ? #1a2f5f : #dce9ff;
-    out property <color> tog-on: dark ? #2f6bff : #3f86f5;
-    out property <color> tog-off: dark ? #39406a : #c9c8da;
-    out property <color> tog-dis: dark ? #2a2f4a : #d8d8df;
-    out property <color> knob-dis: dark ? #6d7396 : #f4f4f6;
-    out property <color> g1: dark ? #2f5bd04d : #a9c8ff70;
-    out property <color> g1z: dark ? #2f5bd000 : #a9c8ff00;
-    out property <color> g2: dark ? #7a4fe03d : #d3bdff66;
-    out property <color> g2z: dark ? #7a4fe000 : #d3bdff00;
-    out property <color> g3: dark ? #1f7fb033 : #ffd2e55e;
-    out property <color> g3z: dark ? #1f7fb000 : #ffd2e500;
+    out property <color> text: (#151a36).mix(#f1f4ff, blend);
+    out property <color> sub: (#323b60).mix(#c1c8e6, blend);
+    out property <color> sub2: (#596080).mix(#aab2d4, blend);
+    out property <color> sub3: (#777b98).mix(#8a93bb, blend);
+    out property <color> icon: (#27305a).mix(#dfe4ff, blend);
+    out property <color> win: (#faf9ff).mix(#0e1326, blend);
+    out property <color> win-border: (#c5c6dc).mix(#2a3253, blend);
+    out property <color> sidebar: (#f4f3fdd9).mix(#111830e6, blend);
+    out property <color> card: (#fbfaffd6).mix(#141b34e6, blend);
+    out property <color> card-border: (#dddcefc4).mix(#2a3355, blend);
+    out property <color> shadow: (#3a3a801a).mix(#00000070, blend);
+    out property <color> pshadow: (#1c21402e).mix(#000000a0, blend);
+    out property <color> bubble: (#f0eefb).mix(#1b2243, blend);
+    out property <color> sep: (#dcdbec).mix(#29315a, blend);
+    out property <color> hover: (#e8e6f8).mix(#1b2447, blend);
+    out property <color> nav-on: (#4489f5).mix(#2b60d3, blend);
+    out property <color> quit: (#b85c67).mix(#ff8a96, blend);
+    out property <color> hero-a: (#f6f5ffd9).mix(#161d3ce6, blend);
+    out property <color> hero-b: (#e8ecfdd4).mix(#1a2350e6, blend);
+    out property <color> hero-border: (#c3ccf5d0).mix(#303b72, blend);
+    out property <color> kb-bg: (#edf1ff).mix(#17214a, blend);
+    out property <color> kb-border: (#8fb0f8).mix(#3d5190, blend);
+    out property <color> kb-text: (#1d3fc0).mix(#dfe8ff, blend);
+    out property <color> btn-bg: (#f1f0fd).mix(#1a2347, blend);
+    out property <color> btn-fg: (#1b2590).mix(#dfe6ff, blend);
+    out property <color> menu: (#fdfdfff0).mix(#141b34f5, blend);
+    out property <color> panel: (#faf9fff0).mix(#121935f5, blend);
+    out property <color> ok-fg: (#13753a).mix(#74f0a2, blend);
+    out property <color> ok-bg: (#dcf8e4).mix(#12391f, blend);
+    out property <color> neu-bg: (#e4e2f5).mix(#252d52, blend);
+    out property <color> err-fg: (#a32626).mix(#ff9fa0, blend);
+    out property <color> err-bg: (#fde3e3).mix(#4a1b22, blend);
+    out property <color> proc-fg: (#2a5db0).mix(#92bbff, blend);
+    out property <color> proc-bg: (#dce9ff).mix(#1a2f5f, blend);
+    out property <color> tog-on: (#3f86f5).mix(#2f6bff, blend);
+    out property <color> tog-off: (#c9c8da).mix(#39406a, blend);
+    out property <color> tog-dis: (#d8d8df).mix(#2a2f4a, blend);
+    out property <color> knob-dis: (#f4f4f6).mix(#6d7396, blend);
+    out property <color> g1: (#a9c8ff70).mix(#2f5bd04d, blend);
+    out property <color> g1z: (#a9c8ff00).mix(#2f5bd000, blend);
+    out property <color> g2: (#d3bdff66).mix(#7a4fe03d, blend);
+    out property <color> g2z: (#d3bdff00).mix(#7a4fe000, blend);
+    out property <color> g3: (#ffd2e55e).mix(#1f7fb033, blend);
+    out property <color> g3z: (#ffd2e500).mix(#1f7fb000, blend);
 }
 
 global S {
@@ -180,11 +183,20 @@ export component SettingsWindow inherits Window {
     default-font-family: "Pixelify Sans";
 
     in-out property <bool> dark-mode <=> Theme.dark;
+    in-out property <float> theme-blend: root.dark-mode ? 0.0 : 1.0;
+    animate theme-blend {
+        duration: 700ms;
+        easing: ease-in-out;
+    }
+    changed theme-blend => {
+        Theme.blend = self.theme-blend;
+    }
     in-out property <int> selected-page: 0;
     in-out property <string> keybind: "Ctrl + Shift + L";
     in-out property <[string]> microphones: ["Default Microphone"];
     in-out property <string> microphone: "Default Microphone";
     in-out property <bool> processing: false;
+    in-out property <bool> gpu-enabled: false;
     in-out property <bool> show-update: false;
     in-out property <string> update-version: "";
     in-out property <float> waveform-phase: 0;
@@ -226,6 +238,7 @@ export component SettingsWindow inherits Window {
     callback view-details();
     callback microphone-selected(string);
     callback processing-toggled(bool);
+    callback gpu-toggled(bool);
     callback dark-mode-toggled(bool);
     callback tab-selected(int);
     callback update-install();
@@ -348,11 +361,23 @@ export component SettingsWindow inherits Window {
             clip: true;
 
             Image {
-                source: Theme.dark ? @image-url("../assets/sidebar-art-dark.png") : @image-url("../assets/sidebar-art.png");
+                source: @image-url("../assets/sidebar-art.png");
                 x: 2 * S.u;
-                y: Theme.dark ? 733 * S.u : 720 * S.u;
+                y: 720 * S.u;
                 width: 305 * S.u;
-                height: Theme.dark ? 156 * S.u : 167 * S.u;
+                height: 167 * S.u;
+                opacity: root.dark-mode ? 0 : 1;
+                animate opacity { duration: 700ms; easing: ease-in-out; }
+            }
+
+            Image {
+                source: @image-url("../assets/sidebar-art-dark.png");
+                x: 2 * S.u;
+                y: 733 * S.u;
+                width: 305 * S.u;
+                height: 156 * S.u;
+                opacity: root.dark-mode ? 1 : 0;
+                animate opacity { duration: 700ms; easing: ease-in-out; }
             }
 
             for d in [
@@ -494,11 +519,23 @@ export component SettingsWindow inherits Window {
 
         // HEADER
         Image {
-            source: Theme.dark ? @image-url("../assets/header-art-dark.png") : @image-url("../assets/header-art.png");
+            source: @image-url("../assets/header-art.png");
             x: 917 * S.u;
             y: 24 * S.u;
             width: 448 * S.u;
             height: 141 * S.u;
+            opacity: root.dark-mode ? 0 : 1;
+            animate opacity { duration: 700ms; easing: ease-in-out; }
+        }
+
+        Image {
+            source: @image-url("../assets/header-art-dark.png");
+            x: 917 * S.u;
+            y: 24 * S.u;
+            width: 448 * S.u;
+            height: 141 * S.u;
+            opacity: root.dark-mode ? 1 : 0;
+            animate opacity { duration: 700ms; easing: ease-in-out; }
         }
 
         Icon {
@@ -799,11 +836,51 @@ export component SettingsWindow inherits Window {
                 }
             }
 
-            // PROCESSING
+            // GPU ACCELERATION
             Card {
                 x: 339 * S.u;
                 y: 558 * S.u;
-                width: 1013 * S.u;
+                width: 498 * S.u;
+                height: 86 * S.u;
+
+                Bubble {
+                    x: 12 * S.u;
+                    y: 16 * S.u;
+                    d: "M4 6 H20 V18 H4 Z M8 10 H16 V14 H8 Z M2 9 H4 M2 13 H4 M20 9 H22 M20 13 H22 M7 3 V6 M12 3 V6 M17 3 V6 M7 18 V21 M12 18 V21 M17 18 V21";
+                }
+
+                T {
+                    text: "GPU Acceleration";
+                    s: 23;
+                    font-weight: 700;
+                    x: 97 * S.u;
+                    y: 15 * S.u;
+                }
+
+                T {
+                    text: root.gpu-enabled ? "GPU acceleration is active" : "Use NVIDIA GPU for transcription";
+                    s: 18;
+                    color: root.gpu-enabled ? Theme.ok-fg : Theme.sub;
+                    x: 97 * S.u;
+                    y: 47 * S.u;
+                }
+
+                Toggle {
+                    x: 412 * S.u;
+                    y: 25 * S.u;
+                    checked: root.gpu-enabled;
+                    toggled(checked) => {
+                        root.gpu-enabled = checked;
+                        root.gpu-toggled(checked);
+                    }
+                }
+            }
+
+            // PROCESSING
+            Card {
+                x: 853 * S.u;
+                y: 558 * S.u;
+                width: 499 * S.u;
                 height: 86 * S.u;
 
                 Bubble {
@@ -821,7 +898,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 T {
-                    text: "On-device punctuation and cleanup · English + Hinglish";
+                    text: "On-device cleanup and formatting";
                     s: 18;
                     color: Theme.sub;
                     x: 97 * S.u;
@@ -829,7 +906,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 Toggle {
-                    x: 926 * S.u;
+                    x: 412 * S.u;
                     y: 25 * S.u;
                     checked: root.processing;
                     disabled: false;
@@ -926,9 +1003,9 @@ export component SettingsWindow inherits Window {
                         x: 153 * S.u;
                         y: 15 * S.u;
                         width: 85 * S.u;
-                        label: root.gpu-active ? "Active" : "Inactive";
-                        fg: root.gpu-active ? Theme.ok-fg : Theme.sub;
-                        bg: root.gpu-active ? Theme.ok-bg : Theme.neu-bg;
+                        label: (root.gpu-active || root.gpu-enabled) ? "Active" : "Inactive";
+                        fg: (root.gpu-active || root.gpu-enabled) ? Theme.ok-fg : Theme.sub;
+                        bg: (root.gpu-active || root.gpu-enabled) ? Theme.ok-bg : Theme.neu-bg;
                     }
 
                     T {
