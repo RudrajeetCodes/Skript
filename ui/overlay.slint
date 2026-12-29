@@ -1,60 +1,90 @@
-
+// Skript recording pill, light pixel theme to match the settings window.
+// Drive it from Rust with: level (0..1 mic loudness) and processing (true while transcribing).
 export component Overlay inherits Window {
     title: "Skript";
-
-    width: 156px;
-    height: 48px;
-
+    width: 180px;
+    height: 60px;
     background: transparent;
     no-frame: true;
     always-on-top: true;
 
-    in-out property <int> wave-phase: 0;
+    in property <float> level: 0.7;
+    in property <bool> processing: false;
 
+    property <float> t: 0;
+    property <bool> shown: false;
+    property <color> accent: processing ? #6f80ff : #2fb8f0;
+
+    // Pill grows out of a circle on appear (~30ms delay so the animation plays).
     Timer {
-        interval: 300ms;
-        running: true;
-
-        triggered() => {
-            root.wave-phase = Math.mod(root.wave-phase + 1, 4);
-        }
+        interval: 30ms; running: true;
+        triggered => { root.shown = true; self.running = false; }
+    }
+    Timer {
+        interval: 33ms; running: true;
+        triggered => { root.t = Math.mod(root.t + 0.033, 1000); }
     }
 
-    Rectangle {
-        x: 3px;
-        y: 3px;
-        width: 150px;
-        height: 42px;
-
-        background: #080808;
+    pill := Rectangle {
+        property <length> full: 160px;
+        width: root.shown ? full : 44px;
+        height: 44px;
+        x: (root.width - self.width) / 2;
+        y: root.shown ? 7px : 14px;
+        opacity: root.shown ? 1 : 0;
         border-radius: 22px;
+        background: @linear-gradient(90deg, #faf9ff 0%, #eef0fd 100%);
         border-width: 1px;
-        border-color: #292929;
+        border-color: root.processing ? #b9c4f8 : #d6d9f3;
+        clip: true;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: root.accent.with-alpha(0.28);
+        drop-shadow-offset-y: 3px;
 
-        // Compact waveform, centered horizontally and vertically.
-        for i in 9: Rectangle {
-            x: 42px + i * 8px;
+        animate width { duration: 420ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+        animate y { duration: 360ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+        animate opacity { duration: 220ms; }
+        animate border-color { duration: 300ms; }
+
+        // Breathing halo behind the logo (faster ripple while recording).
+        halo := Rectangle {
+            property <float> w: 0.5 + 0.5 * Math.sin(root.t * (root.processing ? 3 : 5) * 1rad);
+            width: (30 + w * 8) * 1px; height: self.width;
+            x: 8px + 15px - self.width / 2; y: 22px - self.height / 2;
+            border-radius: self.width / 2;
+            background: root.accent.with-alpha(0.22 * (1 - w));
+        }
+        Rectangle {
+            x: 8px; y: 8px; width: 28px; height: 28px; border-radius: 8px; clip: true;
+            Image { source: @image-url("../assets/logo.png"); width: 100%; height: 100%; }
+        }
+
+        // Waveform: reactive bars while recording, travelling light sweep while processing.
+        for i in 11: Rectangle {
+            property <float> env: 1 - Math.abs(i - 5) * 0.11;
+            property <float> live: 0.5 + 0.5 * Math.sin((root.t * 7 + i * 0.75) * 1rad)
+                                       * (0.6 + 0.4 * Math.sin((root.t * 2.3 + i * 1.9) * 1rad));
+            property <float> sweep: Math.exp(-Math.pow(i - (Math.mod(root.t * 9, 15) - 2), 2) / 2.2);
             width: 3px;
+            height: root.processing
+                ? (4 + 16 * sweep) * 1px
+                : (4 + 18 * root.level * live * env) * 1px;
+            x: 48px + i * 8px;
+            y: (44px - self.height) / 2;
+            border-radius: 1.5px;
+            background: #2fd5f0.mix(#a66aff, i / 10);
+            opacity: root.shown ? (root.processing ? 0.45 + 0.55 * sweep : 1) : 0;
+            animate opacity { duration: 500ms; easing: ease-out; }
+            animate height { duration: 60ms; }
+        }
 
-            height: (
-                5px +
-                Math.mod(i * 7 + root.wave-phase * 3, 4) * 2px
-            );
-
-            y: (42px - self.height) / 2;
-
-            border-radius: 2px;
-            background: #dedede;
-
-            animate height {
-                duration: 350ms;
-                easing: ease-in-out;
-            }
-
-            animate y {
-                duration: 350ms;
-                easing: ease-in-out;
-            }
+        // Status dot: pulsing green while recording, spinning-blue-ish blink while processing.
+        Rectangle {
+            property <float> p: 0.5 + 0.5 * Math.sin(root.t * 6 * 1rad);
+            x: 141px; y: 18px; width: 8px; height: 8px; border-radius: 4px;
+            background: root.processing ? #4a9cf0 : #2bc451;
+            opacity: 0.55 + 0.45 * p;
+            animate background { duration: 250ms; }
         }
     }
 }

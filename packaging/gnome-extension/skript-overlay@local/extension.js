@@ -28,6 +28,7 @@ export default class SkriptOverlay extends Extension {
 
         this._animationState = 'hidden';
         this._stateEnteredAt = 0;
+        this._darkMode = false;
         this._resultSuccess = true;
 
         this._audioLevel = 0;
@@ -58,8 +59,8 @@ export default class SkriptOverlay extends Extension {
             opacity: 0,
             layout_manager: new Clutter.BinLayout(),
             style: `
-                background-color: #faf9ff;
-                border: 1px solid #d6d9f3;
+                background-color: ${this._getThemePalette().surface};
+                border: 1px solid ${this._getThemePalette().border};
                 border-radius: 24px;
             `,
         });
@@ -73,7 +74,7 @@ export default class SkriptOverlay extends Extension {
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
             style: `
-                color: #26305b;
+                color: ${this._getThemePalette().text};
                 font-size: 23px;
                 font-weight: 500;
                 text-align: center;
@@ -91,8 +92,8 @@ export default class SkriptOverlay extends Extension {
             opacity: 0,
             layout_manager: new Clutter.FixedLayout(),
             style: `
-                background-color: #faf9ff;
-                border: 1px solid #d6d9f3;
+                background-color: ${this._getThemePalette().surface};
+                border: 1px solid ${this._getThemePalette().border};
                 border-radius: 24px;
             `,
         });
@@ -164,6 +165,44 @@ export default class SkriptOverlay extends Extension {
                 return GLib.SOURCE_CONTINUE;
             }
         );
+    }
+
+    _getThemePalette() {
+        if (this._darkMode) {
+            return {
+                surface: '#141b34',
+                border: '#2f3a70',
+                text: '#f1f4ff',
+            };
+        }
+        return {
+            surface: '#faf9ff',
+            border: '#d6d9f3',
+            text: '#26305b',
+        };
+    }
+
+    _applyTheme() {
+        const palette = this._getThemePalette();
+
+        for (const widget of [this._ball, this._pill]) {
+            if (!widget)
+                continue;
+            widget.style = `
+                background-color: ${palette.surface};
+                border: 1px solid ${palette.border};
+                border-radius: 24px;
+            `;
+        }
+
+        if (this._resultIcon) {
+            this._resultIcon.style = `
+                color: ${palette.text};
+                font-size: 23px;
+                font-weight: 500;
+                text-align: center;
+            `;
+        }
     }
 
     // ----------------------------------------
@@ -703,6 +742,14 @@ export default class SkriptOverlay extends Extension {
     _processCommand(command) {
         if (command === 'HEARTBEAT') {
             this._lastHeartbeat = GLib.get_monotonic_time();
+
+        } else if (command === 'THEME:DARK') {
+            this._darkMode = true;
+            this._applyTheme();
+
+        } else if (command === 'THEME:LIGHT') {
+            this._darkMode = false;
+            this._applyTheme();
 
         } else if (command === 'START') {
             log('[Skript] Recording started');

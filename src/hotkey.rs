@@ -1,4 +1,5 @@
 use std::env;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -35,6 +36,116 @@ const EXTENSION_ID: &str = "skript-overlay@local";
 const APP_ID: &str = "io.github.rudrajeetcodes.skript";
 const DEFAULT_MICROPHONE: &str = "Default Microphone";
 const MAX_RECORDING_DURATION: Duration = Duration::from_secs(120);
+const RELEASES_PAGE_URL: &str = "https://github.com/RudrajeetCodes/Skript/releases/latest";
+const RELEASE_TAG_URL_PREFIX: &str = "https://raw.githubusercontent.com/RudrajeetCodes/Skript/";
+const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const UPDATE_INSTALL_SCRIPT_TEMPLATE: &str = r#"set -u
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
+tmp_dir=""
+cleanup() {
+    if [ -n "$tmp_dir" ]; then
+        rm -rf -- "$tmp_dir"
+    fi
+}
+trap cleanup EXIT
+status=0
+if mkdir -p "$cache_dir" && tmp_dir="$(mktemp -d "$cache_dir/skript-update.XXXXXX")"; then
+    if curl -fL --retry 3 -o "$tmp_dir/install.sh" __INSTALLER_URL__; then
+        chmod +x "$tmp_dir/install.sh"
+        "$tmp_dir/install.sh" || status=$?
+    else
+        echo "Could not download the Skript installer." >&2
+        status=1
+    fi
+else
+    echo "Could not create a temporary update directory." >&2
+    status=1
+fi
+echo
+if [ "$status" -eq 0 ]; then
+    echo "Skript update finished. Quit and reopen Skript to use the new version."
+    echo "If the desktop overlay still looks unchanged, log out and back in once."
+else
+    echo "Skript update failed (exit $status)." >&2
+fi
+read -r -p "Press Enter to close this window..." _ || true
+exit "$status"
+"#;
+
+fn release_tag_from_effective_url(url: &str) -> Option<&str> {
+    let tag = url.trim().trim_end_matches('/').rsplit('/').next()?;
+    if tag.is_empty() || tag == "latest" || tag == "releases" || tag == "tag" {
+        return None;
+    }
+    Some(tag)
+}
+
+fn installer_url_for_tag(tag: Option<&str>) -> String {
+    match tag {
+        Some(tag) => format!("{RELEASE_TAG_URL_PREFIX}{tag}/install.sh"),
+        None => {
+            "https://raw.githubusercontent.com/RudrajeetCodes/Skript/main/install.sh".to_owned()
+        }
+    }
+}
+
+fn shell_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn update_install_script(installer_url: &str) -> String {
+    UPDATE_INSTALL_SCRIPT_TEMPLATE.replace("__INSTALLER_URL__", &shell_single_quote(installer_url))
+}
+
+async fn fetch_latest_release_tag() -> Option<String> {
+    let output = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--max-time",
+            "5",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{url_effective}",
+            RELEASES_PAGE_URL,
+        ])
+        .output()
+        .await
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    release_tag_from_effective_url(&String::from_utf8_lossy(&output.stdout)).map(ToOwned::to_owned)
+}
+
+const TERMINAL_CANDIDATES: [&str; 5] = ["ptyxis", "kgx", "gnome-terminal", "kitty", "xterm"];
+
+fn launch_update_terminal(script: &str) -> std::io::Result<()> {
+    for terminal in TERMINAL_CANDIDATES {
+        let mut command = std::process::Command::new(terminal);
+        match terminal {
+            "ptyxis" => command.args(["--new-window", "--", "bash", "-lc", script]),
+            "kgx" | "gnome-terminal" => command.args(["--", "bash", "-lc", script]),
+            "kitty" => command.args(["--hold", "bash", "-lc", script]),
+            "xterm" => command.args(["-e", "bash", "-lc", script]),
+            _ => unreachable!(),
+        };
+
+        match command.stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            Ok(_) => {
+                println!("[Skript] Update installer opened in {terminal}.");
+                return Ok(());
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+    }
+
+    Err(std::io::Error::new(
+        ErrorKind::NotFound,
+        "No supported terminal emulator found (tried ptyxis, kgx, gnome-terminal, kitty, xterm)",
+    ))
+}
 
 fn is_newer_version(latest: &str, current: &str) -> bool {
     let parse = |version: &str| -> Option<Vec<u64>> {
@@ -53,17 +164,93 @@ mod version_tests {
 
     #[test]
     fn only_newer_release_versions_trigger_updates() {
-        assert!(is_newer_version("v1.0.7", "1.0.6"));
-        assert!(!is_newer_version("v1.0.6", "1.0.6"));
-        assert!(!is_newer_version("v1.0.5", "1.0.6"));
+        assert!(is_newer_version("1.0.7", "1.0.6"));
+        assert!(!is_newer_version("1.0.6", "1.0.6"));
+        assert!(!is_newer_version("1.0.5", "1.0.6"));
         assert!(!is_newer_version("not-a-version", "1.0.6"));
+    }
+
+    #[test]
+    fn version_comparison_handles_edge_cases() {
+        assert!(is_newer_version("v1.2", "1.1.9"));
+        assert!(!is_newer_version("1.2", "1.2.0"));
+        assert!(is_newer_version("1.1.0.1", "1.1.0"));
+        assert!(!is_newer_version("1.1.0", "1.1.0.0"));
+        assert!(is_newer_version("v2.0.0", "1.99.99"));
+        assert!(!is_newer_version("v1.1.0-beta", "1.0.0"));
+        assert!(!is_newer_version("1.1..0", "1.0.0"));
+        assert!(!is_newer_version("", "1.0.0"));
+        assert!(!is_newer_version("v1.1.0", "1.1.0"));
+    }
+
+    #[test]
+    fn update_installer_script_is_valid_bash_and_quotes_url() {
+        let script = super::update_install_script(
+            "https://raw.githubusercontent.com/RudrajeetCodes/Skript/v1.2.3/install.sh",
+        );
+        let output = std::process::Command::new("bash")
+            .args(["-n", "-c", &script])
+            .output()
+            .expect("bash should be available");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(script.contains("mktemp -d"));
+        assert!(script.contains("read -r -p"));
+        assert!(script.contains(
+            "'https://raw.githubusercontent.com/RudrajeetCodes/Skript/v1.2.3/install.sh'"
+        ));
+        assert!(script.contains("log out and back in"));
+    }
+
+    #[test]
+    fn release_redirect_parsing_and_installer_urls_are_pinned_to_tags() {
+        assert_eq!(
+            super::release_tag_from_effective_url(
+                "https://github.com/RudrajeetCodes/Skript/releases/tag/v1.2.3"
+            ),
+            Some("v1.2.3")
+        );
+        assert_eq!(
+            super::release_tag_from_effective_url(
+                "https://github.com/RudrajeetCodes/Skript/releases/latest"
+            ),
+            None
+        );
+        assert_eq!(
+            super::release_tag_from_effective_url(
+                "https://github.com/RudrajeetCodes/Skript/releases"
+            ),
+            None
+        );
+        assert_eq!(
+            super::installer_url_for_tag(Some("v1.2.3")),
+            "https://raw.githubusercontent.com/RudrajeetCodes/Skript/v1.2.3/install.sh"
+        );
+        assert_eq!(
+            super::installer_url_for_tag(None),
+            "https://raw.githubusercontent.com/RudrajeetCodes/Skript/main/install.sh"
+        );
+        assert_eq!(super::shell_single_quote("a'b"), "'a'\\''b'");
+    }
+
+    #[test]
+    fn terminal_launcher_tries_ptyxis_first_for_modern_gnome() {
+        assert_eq!(
+            super::TERMINAL_CANDIDATES,
+            ["ptyxis", "kgx", "gnome-terminal", "kitty", "xterm"]
+        );
     }
 }
 
 pub enum BackendCommand {
     Quit,
     SetKeybind(String),
+    SetDarkMode(bool),
     OpenUpdate,
+    SkipUpdate(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -414,22 +601,32 @@ pub async fn run_with_commands(
     ui_events: Sender<UiEvent>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let update_sender = ui_events.clone();
+    let latest_release_tag = Arc::new(std::sync::Mutex::new(None::<String>));
+    let latest_release_tag_for_check = Arc::clone(&latest_release_tag);
     tokio::spawn(async move {
-        let output = tokio::process::Command::new("curl")
-            .args(["-fsSL", "--max-time", "5", "https://api.github.com/repos/RudrajeetCodes/Skript/releases/latest"])
-            .output().await;
-        let Ok(output) = output else { return };
-        if !output.status.success() { return; }
-        let Ok(release) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else { return };
-        let Some(tag) = release.get("tag_name").and_then(serde_json::Value::as_str) else { return };
-        let latest = tag.trim_start_matches('v');
-        let current_version = if cfg!(debug_assertions) {
-            env::var("SKRIPT_CURRENT_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned())
-        } else {
-            env!("CARGO_PKG_VERSION").to_owned()
-        };
-        if is_newer_version(latest, &current_version) {
-            let _ = update_sender.send(UiEvent::UpdateAvailable(latest.to_owned()));
+        let mut last_prompted_version: Option<String> = None;
+        loop {
+            if let Some(tag) = fetch_latest_release_tag().await {
+                let latest = tag.trim_start_matches('v').to_owned();
+                let current_version = if cfg!(debug_assertions) {
+                    env::var("SKRIPT_CURRENT_VERSION")
+                        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned())
+                } else {
+                    env!("CARGO_PKG_VERSION").to_owned()
+                };
+                let skipped = crate::config::load_skipped_update_version();
+                if is_newer_version(&latest, &current_version)
+                    && skipped.as_deref() != Some(latest.as_str())
+                    && last_prompted_version.as_deref() != Some(latest.as_str())
+                {
+                    if let Ok(mut stored_tag) = latest_release_tag_for_check.lock() {
+                        *stored_tag = Some(tag);
+                    }
+                    last_prompted_version = Some(latest.clone());
+                    let _ = update_sender.send(UiEvent::UpdateAvailable(latest));
+                }
+            }
+            sleep(UPDATE_CHECK_INTERVAL).await;
         }
     });
 
@@ -440,6 +637,13 @@ pub async fn run_with_commands(
     ensure_overlay().await?;
 
     let overlay = Arc::new(OverlayClient::connect().await?);
+    overlay
+        .send(if crate::config::load_dark_mode() {
+            "THEME:DARK"
+        } else {
+            "THEME:LIGHT"
+        })
+        .await;
 
     println!("[Skript] Registering application with desktop portal...");
 
@@ -505,12 +709,37 @@ pub async fn run_with_commands(
                         break;
                     }
                     BackendCommand::OpenUpdate => {
-                        let command = "curl -fL -o install.sh https://raw.githubusercontent.com/RudrajeetCodes/Skript/main/install.sh && chmod +x install.sh && ./install.sh";
-                        let terminal = if Command::new("kgx").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().await.is_ok() { "kgx" } else { "gnome-terminal" };
-                        if let Err(error) = Command::new(terminal).args(["--", "bash", "-lc", command]).spawn() {
+                        let tag = latest_release_tag
+                            .lock()
+                            .ok()
+                            .and_then(|stored_tag| stored_tag.clone());
+                        let script = update_install_script(&installer_url_for_tag(tag.as_deref()));
+                        if let Err(error) = launch_update_terminal(&script) {
                             eprintln!("[Skript] Could not open installer terminal: {error}");
-                            let _ = Command::new("xdg-open").arg("https://github.com/RudrajeetCodes/Skript/releases/latest").spawn();
+                            if let Err(open_error) = std::process::Command::new("xdg-open")
+                                .arg(RELEASES_PAGE_URL)
+                                .spawn()
+                            {
+                                eprintln!("[Skript] Could not open releases page: {open_error}");
+                            }
                         }
+                    }
+                    BackendCommand::SkipUpdate(version) => {
+                        let version = version.trim().trim_start_matches('v').to_owned();
+                        if version.is_empty() {
+                            eprintln!("[Skript] Ignoring an empty skipped update version.");
+                            continue;
+                        }
+                        if let Err(error) = crate::config::save_skipped_update_version(&version) {
+                            eprintln!("[Skript] Could not save skipped update version: {error}");
+                        } else {
+                            println!("[Skript] Skipping update version {version}.");
+                        }
+                    }
+                    BackendCommand::SetDarkMode(dark) => {
+                        overlay
+                            .send(if dark { "THEME:DARK" } else { "THEME:LIGHT" })
+                            .await;
                     }
                     BackendCommand::SetKeybind(new_keybind) => {
                         if is_recording {

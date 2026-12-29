@@ -85,6 +85,35 @@ pub fn save_keybind(
     save_config(&config)
 }
 
+pub fn load_skipped_update_version() -> Option<String> {
+    load_config()
+        .get("skipped_update_version")
+        .and_then(Value::as_str)
+        .filter(|version| !version.trim().is_empty())
+        .map(ToOwned::to_owned)
+}
+
+pub fn save_skipped_update_version(
+    version: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut config = load_config();
+    config["skipped_update_version"] = json!(version);
+    save_config(&config)
+}
+
+pub fn load_dark_mode() -> bool {
+    load_config()
+        .get("dark_mode")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+pub fn save_dark_mode(enabled: bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut config = load_config();
+    config["dark_mode"] = json!(enabled);
+    save_config(&config)
+}
+
 pub fn load_processing() -> bool {
     load_config()
         .get("processing")

@@ -3,6 +3,56 @@ import { Overlay as RecordingOverlay } from "overlay.slint";
 import "../assets/fonts/PixelifySans.ttf";
 export { RecordingOverlay as Overlay }
 
+global Theme {
+    // true = dark, false = light. Bound to SettingsWindow.dark-mode.
+    in-out property <bool> dark: false;
+
+    out property <color> text: dark ? #f1f4ff : #151a36;
+    out property <color> sub: dark ? #c1c8e6 : #323b60;
+    out property <color> sub2: dark ? #aab2d4 : #596080;
+    out property <color> sub3: dark ? #8a93bb : #777b98;
+    out property <color> icon: dark ? #dfe4ff : #27305a;
+    out property <color> win: dark ? #0e1326 : #faf9ff;
+    out property <color> win-border: dark ? #2a3253 : #c5c6dc;
+    out property <color> sidebar: dark ? #111830e6 : #f4f3fdd9;
+    out property <color> card: dark ? #141b34e6 : #fbfaffd6;
+    out property <color> card-border: dark ? #2a3355 : #dddcefc4;
+    out property <color> shadow: dark ? #00000070 : #3a3a801a;
+    out property <color> pshadow: dark ? #000000a0 : #1c21402e;
+    out property <color> bubble: dark ? #1b2243 : #f0eefb;
+    out property <color> sep: dark ? #29315a : #dcdbec;
+    out property <color> hover: dark ? #1b2447 : #e8e6f8;
+    out property <color> nav-on: dark ? #2b60d3 : #4489f5;
+    out property <color> quit: dark ? #ff8a96 : #b85c67;
+    out property <color> hero-a: dark ? #161d3ce6 : #f6f5ffd9;
+    out property <color> hero-b: dark ? #1a2350e6 : #e8ecfdd4;
+    out property <color> hero-border: dark ? #303b72 : #c3ccf5d0;
+    out property <color> kb-bg: dark ? #17214a : #edf1ff;
+    out property <color> kb-border: dark ? #3d5190 : #8fb0f8;
+    out property <color> kb-text: dark ? #dfe8ff : #1d3fc0;
+    out property <color> btn-bg: dark ? #1a2347 : #f1f0fd;
+    out property <color> btn-fg: dark ? #dfe6ff : #1b2590;
+    out property <color> menu: dark ? #141b34f5 : #fdfdfff0;
+    out property <color> panel: dark ? #121935f5 : #faf9fff0;
+    out property <color> ok-fg: dark ? #74f0a2 : #13753a;
+    out property <color> ok-bg: dark ? #12391f : #dcf8e4;
+    out property <color> neu-bg: dark ? #252d52 : #e4e2f5;
+    out property <color> err-fg: dark ? #ff9fa0 : #a32626;
+    out property <color> err-bg: dark ? #4a1b22 : #fde3e3;
+    out property <color> proc-fg: dark ? #92bbff : #2a5db0;
+    out property <color> proc-bg: dark ? #1a2f5f : #dce9ff;
+    out property <color> tog-on: dark ? #2f6bff : #3f86f5;
+    out property <color> tog-off: dark ? #39406a : #c9c8da;
+    out property <color> tog-dis: dark ? #2a2f4a : #d8d8df;
+    out property <color> knob-dis: dark ? #6d7396 : #f4f4f6;
+    out property <color> g1: dark ? #2f5bd04d : #a9c8ff70;
+    out property <color> g1z: dark ? #2f5bd000 : #a9c8ff00;
+    out property <color> g2: dark ? #7a4fe03d : #d3bdff66;
+    out property <color> g2z: dark ? #7a4fe000 : #d3bdff00;
+    out property <color> g3: dark ? #1f7fb033 : #ffd2e55e;
+    out property <color> g3z: dark ? #1f7fb000 : #ffd2e500;
+}
+
 global S {
     out property <length> u: 0.655px;
 }
@@ -10,11 +60,11 @@ global S {
 component T inherits Text {
     in property <float> s: 17;
     font-size: s * S.u;
-    color: #151a36;
+    color: Theme.text;
 }
 
 component Icon inherits Path {
-    in property <color> c: #27305a;
+    in property <color> c: Theme.icon;
     width: 34 * S.u;
     height: self.width;
     viewbox-width: 24;
@@ -27,11 +77,11 @@ component Icon inherits Path {
 component Card inherits Rectangle {
     border-radius: 20 * S.u;
     border-width: 1px;
-    border-color: #dddcefc4;
-    background: #fbfaffd6;
+    border-color: Theme.card-border;
+    background: Theme.card;
     backdrop-blur: 6 * S.u;
     drop-shadow-blur: 10 * S.u;
-    drop-shadow-color: #3a3a801a;
+    drop-shadow-color: Theme.shadow;
     drop-shadow-offset-y: 3 * S.u;
 }
 
@@ -40,7 +90,7 @@ component Bubble inherits Rectangle {
     width: 70 * S.u;
     height: 54 * S.u;
     border-radius: 26 * S.u;
-    background: #f0eefb;
+    background: Theme.bubble;
 
     Icon {
         commands: d;
@@ -51,8 +101,8 @@ component Bubble inherits Rectangle {
 
 component Badge inherits Rectangle {
     in property <string> label;
-    in property <color> fg: #13753a;
-    in property <color> bg: #dcf8e4;
+    in property <color> fg: Theme.ok-fg;
+    in property <color> bg: Theme.ok-bg;
     height: 33 * S.u;
     border-radius: self.height / 2;
     background: bg;
@@ -79,13 +129,14 @@ component Toggle inherits Rectangle {
     width: 66 * S.u;
     height: 36 * S.u;
     border-radius: self.height / 2;
-    background: disabled ? #d8d8df : (checked ? #3f86f5 : #c9c8da);
+    background: disabled ? Theme.tog-dis : (checked ? Theme.tog-on : Theme.tog-off);
+    animate background { duration: 140ms; easing: ease-out; }
 
     Rectangle {
         width: 30 * S.u;
         height: self.width;
         border-radius: self.width / 2;
-        background: disabled ? #f4f4f6 : white;
+        background: disabled ? Theme.knob-dis : white;
         y: 3 * S.u;
         x: root.checked ? 33 * S.u : 3 * S.u;
 
@@ -107,7 +158,7 @@ component Toggle inherits Rectangle {
 }
 
 component Logo inherits Rectangle {
-    width: 83 * S.u;
+    width: 100 * S.u;
     height: self.width;
     border-radius: 19 * S.u;
     clip: true;
@@ -128,6 +179,7 @@ export component SettingsWindow inherits Window {
     background: transparent;
     default-font-family: "Pixelify Sans";
 
+    in-out property <bool> dark-mode <=> Theme.dark;
     in-out property <int> selected-page: 0;
     in-out property <string> keybind: "Ctrl + Shift + L";
     in-out property <[string]> microphones: ["Default Microphone"];
@@ -136,7 +188,6 @@ export component SettingsWindow inherits Window {
     in-out property <bool> show-update: false;
     in-out property <string> update-version: "";
     in-out property <float> waveform-phase: 0;
-
     waveform-timer := Timer {
         interval: 50ms;
         running: true;
@@ -174,7 +225,10 @@ export component SettingsWindow inherits Window {
     callback view-details();
     callback microphone-selected(string);
     callback processing-toggled(bool);
+    callback dark-mode-toggled(bool);
+    callback tab-selected(int);
     callback update-install();
+    callback update-skip();
 
     // A short first-frame delay lets the window fade into view.
     private property <bool> launch-ready: false;
@@ -187,6 +241,7 @@ export component SettingsWindow inherits Window {
             self.running = false;
         }
     }
+
 
     // KEYBOARD CAPTURE
     key-capture := FocusScope {
@@ -230,7 +285,7 @@ export component SettingsWindow inherits Window {
     Rectangle {
         border-radius: 32 * S.u;
         clip: true;
-        background: #faf9ff;
+        background: Theme.win;
         opacity: root.launch-ready ? 1 : 0;
         y: root.launch-ready ? 0px : 7 * S.u;
 
@@ -243,7 +298,7 @@ export component SettingsWindow inherits Window {
             easing: ease-out;
         }
         border-width: 1px;
-        border-color: #c5c6dc;
+        border-color: Theme.win-border;
 
         WindowMoveArea {
             x: 308 * S.u;
@@ -259,7 +314,7 @@ export component SettingsWindow inherits Window {
             width: 760 * S.u;
             height: 520 * S.u;
             border-radius: 260 * S.u;
-            background: @radial-gradient(circle, #a9c8ff70 0%, #a9c8ff00 70%);
+            background: @radial-gradient(circle, Theme.g1 0%, Theme.g1z 70%);
         }
 
         Rectangle {
@@ -268,7 +323,7 @@ export component SettingsWindow inherits Window {
             width: 640 * S.u;
             height: 540 * S.u;
             border-radius: 280 * S.u;
-            background: @radial-gradient(circle, #d3bdff66 0%, #d3bdff00 70%);
+            background: @radial-gradient(circle, Theme.g2 0%, Theme.g2z 70%);
         }
 
         Rectangle {
@@ -277,7 +332,7 @@ export component SettingsWindow inherits Window {
             width: 660 * S.u;
             height: 380 * S.u;
             border-radius: 220 * S.u;
-            background: @radial-gradient(ellipse, #ffd2e55e 0%, #ffd2e500 72%);
+            background: @radial-gradient(ellipse, Theme.g3 0%, Theme.g3z 72%);
         }
 
         // SIDEBAR
@@ -286,17 +341,17 @@ export component SettingsWindow inherits Window {
             y: 0;
             width: 308 * S.u;
             height: 100%;
-            background: #f4f3fdd9;
+            background: Theme.sidebar;
             backdrop-blur: 9 * S.u;
             border-radius: 32 * S.u;
             clip: true;
 
             Image {
-                source: @image-url("../assets/sidebar-art.png");
+                source: Theme.dark ? @image-url("../assets/sidebar-art-dark.png") : @image-url("../assets/sidebar-art.png");
                 x: 2 * S.u;
-                y: 720 * S.u;
+                y: Theme.dark ? 733 * S.u : 720 * S.u;
                 width: 305 * S.u;
-                height: 167 * S.u;
+                height: Theme.dark ? 156 * S.u : 167 * S.u;
             }
 
             for d in [
@@ -322,23 +377,23 @@ export component SettingsWindow inherits Window {
             }
 
             Logo {
-                x: 48 * S.u;
-                y: 84 * S.u;
+                x: 44 * S.u;
+                y: 76 * S.u;
             }
 
             T {
                 text: "Skript";
                 s: 31;
                 font-weight: 700;
-                x: 151 * S.u;
+                x: 160 * S.u;
                 y: 94 * S.u;
             }
 
             T {
                 text: "v" + root.app-version;
                 s: 21;
-                color: #424a70;
-                x: 152 * S.u;
+                color: Theme.sub;
+                x: 161 * S.u;
                 y: 134 * S.u;
             }
 
@@ -350,19 +405,19 @@ export component SettingsWindow inherits Window {
                 { name: "Appearance", d: "M3 4 H21 V17 H3 Z M12 17 V21 M7 21 H17" },
                 { name: "About", d: "M2 12 A10 10 0 1 0 22 12 A10 10 0 1 0 2 12 M12 11 V17 M12 7 V8" },
             ]: Rectangle {
-                visible: i == 0;
+                visible: i == 0 || i == 4;
                 property <bool> on: root.selected-page == i;
 
                 x: 22 * S.u;
-                y: (210 + i * 60) * S.u;
+                y: (210 + (i == 0 ? 0 : 60)) * S.u;
                 width: 268 * S.u;
                 height: 55 * S.u;
                 border-radius: 12 * S.u;
-                background: on ? #4489f5 : ta.has-hover ? #e8e6f8 : transparent;
+                background: on ? Theme.nav-on : ta.has-hover ? Theme.hover : transparent;
 
                 Icon {
                     commands: item.d;
-                    c: on ? white : #27305a;
+                    c: on ? white : Theme.icon;
                     x: 18 * S.u;
                     y: 11 * S.u;
                 }
@@ -371,7 +426,7 @@ export component SettingsWindow inherits Window {
                     text: item.name;
                     s: 18.5;
                     font-weight: 600;
-                    color: on ? white : #151a36;
+                    color: on ? white : Theme.text;
                     x: 63 * S.u;
                     y: 0;
                     height: parent.height;
@@ -382,7 +437,10 @@ export component SettingsWindow inherits Window {
                     mouse-cursor: pointer;
 
                     clicked => {
-                        root.selected-page = i;
+                        if root.selected-page != i {
+                            root.selected-page = i;
+                            root.tab-selected(i);
+                        }
                     }
                 }
             }
@@ -390,26 +448,26 @@ export component SettingsWindow inherits Window {
             // QUIT SEPARATOR
             Rectangle {
                 x: 40 * S.u;
-                y: 310 * S.u;
+                y: 530 * S.u;
                 width: 228 * S.u;
                 height: 1px;
-                background: #dedced;
+                background: Theme.sep;
             }
 
             // QUIT SKRIPT
             Rectangle {
                 x: 22 * S.u;
-                y: 330 * S.u;
+                y: 550 * S.u;
                 width: 268 * S.u;
                 height: 55 * S.u;
                 border-radius: 12 * S.u;
-                background: quit-area.has-hover ? #f0eefa : transparent;
+                background: quit-area.has-hover ? Theme.hover : transparent;
 
                 T {
                     text: "Quit Skript";
                     s: 18;
                     font-weight: 600;
-                    color: #b85c67;
+                    color: Theme.quit;
                     x: 63 * S.u;
                     y: 0;
                     height: parent.height;
@@ -418,7 +476,7 @@ export component SettingsWindow inherits Window {
 
                 Icon {
                     commands: "M10 3 H14 M12 3 V13 M6 6 A9 9 0 1 0 18 6";
-                    c: #b85c67;
+                    c: Theme.quit;
                     x: 18 * S.u;
                     y: 11 * S.u;
                 }
@@ -435,7 +493,7 @@ export component SettingsWindow inherits Window {
 
         // HEADER
         Image {
-            source: @image-url("../assets/header-art.png");
+            source: Theme.dark ? @image-url("../assets/header-art-dark.png") : @image-url("../assets/header-art.png");
             x: 917 * S.u;
             y: 24 * S.u;
             width: 448 * S.u;
@@ -459,9 +517,9 @@ export component SettingsWindow inherits Window {
         }
 
         T {
-            text: "Configure Skript, your local voice typing assistant.";
+            text: root.selected-page == 4 ? "Choose how Skript looks on your desktop." : "Configure Skript, your local voice typing assistant.";
             s: 21;
-            color: #323b60;
+            color: Theme.sub;
             x: 388 * S.u;
             y: 108 * S.u;
         }
@@ -477,28 +535,29 @@ export component SettingsWindow inherits Window {
                 y: 166 * S.u;
                 width: 1013 * S.u;
                 height: 118 * S.u;
-                border-color: #c3ccf5d0;
-                background: @linear-gradient(90deg, #f6f5ffd9 0%, #e8ecfdd4 100%);
+                border-color: Theme.hero-border;
+                background: @linear-gradient(90deg, Theme.hero-a 0%, Theme.hero-b 100%);
 
                 Logo {
-                    x: 31 * S.u;
-                    y: 22 * S.u;
-                    width: 77 * S.u;
+                    x: 28 * S.u;
+                    y: 12 * S.u;
+                    width: 94 * S.u;
+                    height: 94 * S.u;
                 }
 
                 T {
                     text: "Skript v" + root.app-version;
                     s: 31;
                     font-weight: 700;
-                    x: 132 * S.u;
+                    x: 154 * S.u;
                     y: 26 * S.u;
                 }
 
                 T {
                     text: "Local · Private · Fast";
                     s: 21;
-                    color: #323b60;
-                    x: 132 * S.u;
+                    color: Theme.sub;
+                    x: 154 * S.u;
                     y: 66 * S.u;
                 }
 
@@ -547,7 +606,7 @@ export component SettingsWindow inherits Window {
                 T {
                     text: "The essentials to get started.";
                     s: 18;
-                    color: #323b60;
+                    color: Theme.sub;
                     x: 68 * S.u;
                     y: 47 * S.u;
                 }
@@ -576,7 +635,7 @@ export component SettingsWindow inherits Window {
                     T {
                         text: "Hold to record, release to transcribe";
                         s: 18;
-                        color: #323b60;
+                        color: Theme.sub;
                         x: 113 * S.u;
                         y: 40 * S.u;
                     }
@@ -587,14 +646,14 @@ export component SettingsWindow inherits Window {
                         width: 142 * S.u;
                         height: 46 * S.u;
                         border-radius: 12 * S.u;
-                        background: #edf1ff;
-                        border-color: #8fb0f8;
+                        background: Theme.kb-bg;
+                        border-color: Theme.kb-border;
 
                         T {
                             text: root.capturing-keybind ? "Press keys..." : root.keybind;
                             s: 19;
                             font-weight: 600;
-                            color: #1d3fc0;
+                            color: Theme.kb-text;
                             x: 0;
                             y: 0;
                             width: 100%;
@@ -635,7 +694,7 @@ export component SettingsWindow inherits Window {
                         y: 72 * S.u;
                         width: 945 * S.u;
                         height: 1px;
-                        background: #dcdbec;
+                        background: Theme.sep;
                     }
 
                     Bubble {
@@ -655,7 +714,7 @@ export component SettingsWindow inherits Window {
                     T {
                         text: "Select your input device";
                         s: 18;
-                        color: #323b60;
+                        color: Theme.sub;
                         x: 113 * S.u;
                         y: 113 * S.u;
                     }
@@ -701,13 +760,13 @@ export component SettingsWindow inherits Window {
                             height: root.microphones.length * 46 * S.u;
 
                             Rectangle {
-                                background: #fdfdfff0;
+                                background: Theme.menu;
                                 backdrop-blur: 10 * S.u;
                                 border-width: 1px;
-                                border-color: #dddcefd0;
+                                border-color: Theme.card-border;
                                 border-radius: 12 * S.u;
                                 drop-shadow-blur: 14 * S.u;
-                                drop-shadow-color: #3a3a8028;
+                                drop-shadow-color: Theme.shadow;
                                 drop-shadow-offset-y: 4 * S.u;
 
                                 for m[i] in root.microphones: Rectangle {
@@ -715,7 +774,7 @@ export component SettingsWindow inherits Window {
                                     y: i * 46 * S.u;
                                     width: 100%;
                                     height: 46 * S.u;
-                                    background: opt.has-hover ? #edf1ff : transparent;
+                                    background: opt.has-hover ? Theme.kb-bg : transparent;
 
                                     T {
                                         text: m;
@@ -763,7 +822,7 @@ export component SettingsWindow inherits Window {
                 T {
                     text: "On-device punctuation and cleanup · English + Hinglish";
                     s: 18;
-                    color: #323b60;
+                    color: Theme.sub;
                     x: 97 * S.u;
                     y: 47 * S.u;
                 }
@@ -805,7 +864,7 @@ export component SettingsWindow inherits Window {
                 T {
                     text: "Model, hardware and performance at a glance.";
                     s: 18;
-                    color: #323b60;
+                    color: Theme.sub;
                     x: 76 * S.u;
                     y: 46 * S.u;
                 }
@@ -816,13 +875,13 @@ export component SettingsWindow inherits Window {
                     width: 171 * S.u;
                     height: 43 * S.u;
                     border-radius: 12 * S.u;
-                    background: #f1f0fd;
+                    background: Theme.btn-bg;
 
                     T {
                         text: "View Details  →";
                         s: 20;
                         font-weight: 600;
-                        color: #1b2590;
+                        color: Theme.btn-fg;
                         x: 0;
                         y: 0;
                         width: 100%;
@@ -867,14 +926,14 @@ export component SettingsWindow inherits Window {
                         y: 15 * S.u;
                         width: 85 * S.u;
                         label: root.gpu-active ? "Active" : "Inactive";
-                        fg: root.gpu-active ? #13753a : #4c5478;
-                        bg: root.gpu-active ? #dcf8e4 : #e4e2f5;
+                        fg: root.gpu-active ? Theme.ok-fg : Theme.sub;
+                        bg: root.gpu-active ? Theme.ok-bg : Theme.neu-bg;
                     }
 
                     T {
                         text: root.gpu-name;
                         s: 17;
-                        color: #323b60;
+                        color: Theme.sub;
                         x: 95 * S.u;
                         y: 55 * S.u;
                         width: 224 * S.u;
@@ -886,7 +945,7 @@ export component SettingsWindow inherits Window {
                         y: 18 * S.u;
                         width: 1px;
                         height: 57 * S.u;
-                        background: #dcdbec;
+                        background: Theme.sep;
                     }
 
                     Bubble {
@@ -908,14 +967,14 @@ export component SettingsWindow inherits Window {
                         y: 15 * S.u;
                         width: 105 * S.u;
                         label: root.model-loaded ? "Loaded" : "Not loaded";
-                        fg: root.model-loaded ? #13753a : #4c5478;
-                        bg: root.model-loaded ? #dcf8e4 : #e4e2f5;
+                        fg: root.model-loaded ? Theme.ok-fg : Theme.sub;
+                        bg: root.model-loaded ? Theme.ok-bg : Theme.neu-bg;
                     }
 
                     T {
                         text: "Bilingual (EN + HI)";
                         s: 17;
-                        color: #323b60;
+                        color: Theme.sub;
                         x: 435 * S.u;
                         y: 55 * S.u;
                     }
@@ -925,7 +984,7 @@ export component SettingsWindow inherits Window {
                         y: 18 * S.u;
                         width: 1px;
                         height: 57 * S.u;
-                        background: #dcdbec;
+                        background: Theme.sep;
                     }
 
                     Bubble {
@@ -947,14 +1006,14 @@ export component SettingsWindow inherits Window {
                         y: 15 * S.u;
                         width: 110 * S.u;
                         label: root.status-label;
-                        fg: root.status-kind == "error" ? #a32626 : root.status-kind == "recording" ? #13753a : root.status-kind == "processing" ? #2a5db0 : #323b60;
-                        bg: root.status-kind == "error" ? #fde3e3 : root.status-kind == "recording" ? #dcf8e4 : root.status-kind == "processing" ? #dce9ff : #e4e2f5;
+                        fg: root.status-kind == "error" ? Theme.err-fg : root.status-kind == "recording" ? Theme.ok-fg : root.status-kind == "processing" ? Theme.proc-fg : Theme.sub;
+                        bg: root.status-kind == "error" ? Theme.err-bg : root.status-kind == "recording" ? Theme.ok-bg : root.status-kind == "processing" ? Theme.proc-bg : Theme.neu-bg;
                     }
 
                     T {
                         text: root.status-detail;
                         s: 17;
-                        color: #323b60;
+                        color: Theme.sub;
                         x: 761 * S.u;
                         y: 55 * S.u;
                         width: 200 * S.u;
@@ -964,7 +1023,83 @@ export component SettingsWindow inherits Window {
             }
         }
 
-        // KEYBIND CAPTURE POPUP
+                // APPEARANCE PAGE
+        if root.selected-page == 4: Rectangle {
+            x: 0;
+            y: 0;
+
+            Card {
+                x: 339 * S.u;
+                y: 166 * S.u;
+                width: 1013 * S.u;
+                height: 118 * S.u;
+                border-color: Theme.hero-border;
+                background: @linear-gradient(90deg, Theme.hero-a 0%, Theme.hero-b 100%);
+
+                Bubble {
+                    x: 24 * S.u;
+                    y: 32 * S.u;
+                    d: "M6 4 H18 V16 H6 Z M10 19 H14 M12 16 V19";
+                }
+
+                T {
+                    text: "Appearance";
+                    s: 27;
+                    font-weight: 700;
+                    x: 110 * S.u;
+                    y: 25 * S.u;
+                }
+
+                T {
+                    text: root.dark-mode ? "Dark theme is active." : "Light theme is active.";
+                    s: 20;
+                    color: Theme.sub;
+                    x: 110 * S.u;
+                    y: 65 * S.u;
+                }
+            }
+
+            Card {
+                x: 339 * S.u;
+                y: 300 * S.u;
+                width: 1013 * S.u;
+                height: 96 * S.u;
+
+                Bubble {
+                    x: 12 * S.u;
+                    y: 21 * S.u;
+                    d: "M12 3 A9 9 0 1 0 12 21 A7 7 0 0 1 12 3 Z";
+                }
+
+                T {
+                    text: "Dark mode";
+                    s: 23;
+                    font-weight: 700;
+                    x: 97 * S.u;
+                    y: 18 * S.u;
+                }
+
+                T {
+                    text: "Use the dark color theme for the Skript settings window.";
+                    s: 18;
+                    color: Theme.sub;
+                    x: 97 * S.u;
+                    y: 52 * S.u;
+                }
+
+                Toggle {
+                    x: 926 * S.u;
+                    y: 30 * S.u;
+                    checked: root.dark-mode;
+                    toggled(checked) => {
+                        root.dark-mode = checked;
+                        root.dark-mode-toggled(checked);
+                                            }
+                }
+            }
+        }
+
+// KEYBIND CAPTURE POPUP
         Rectangle {
             visible: true;
             opacity: root.capturing-keybind ? 1 : 0;
@@ -980,13 +1115,13 @@ export component SettingsWindow inherits Window {
             }
             width: 1013 * S.u;
             height: 238 * S.u;
-            background: #faf9fff0;
+            background: Theme.panel;
             backdrop-blur: 12 * S.u;
             border-width: 1px;
-            border-color: #c5c6dcd8;
+            border-color: Theme.win-border;
             border-radius: 20 * S.u;
             drop-shadow-blur: 22 * S.u;
-            drop-shadow-color: #1c21402e;
+            drop-shadow-color: Theme.pshadow;
             drop-shadow-offset-y: 8 * S.u;
 
             T {
@@ -1000,7 +1135,7 @@ export component SettingsWindow inherits Window {
             T {
                 text: "Press the key combination you want to use.";
                 s: 20;
-                color: #424a70;
+                color: Theme.sub;
                 x: 55 * S.u;
                 y: 91 * S.u;
             }
@@ -1010,14 +1145,14 @@ export component SettingsWindow inherits Window {
                 y: 135 * S.u;
                 width: 560 * S.u;
                 height: 55 * S.u;
-                background: #edf1ff;
-                border-color: #8fb0f8;
+                background: Theme.kb-bg;
+                border-color: Theme.kb-border;
 
                 T {
                     text: root.captured-keybind == "" ? "Waiting for shortcut..." : root.captured-keybind;
                     s: 21;
                     font-weight: 600;
-                    color: #1d3fc0;
+                    color: Theme.kb-text;
                     x: 0;
                     y: 0;
                     width: 100%;
@@ -1082,13 +1217,13 @@ export component SettingsWindow inherits Window {
             }
             width: 1013 * S.u;
             height: 510 * S.u;
-            background: #faf9fff2;
+            background: Theme.panel;
             backdrop-blur: 12 * S.u;
             border-width: 1px;
-            border-color: #c5c6dcd8;
+            border-color: Theme.win-border;
             border-radius: 20 * S.u;
             drop-shadow-blur: 24 * S.u;
-            drop-shadow-color: #1c21402c;
+            drop-shadow-color: Theme.pshadow;
             drop-shadow-offset-y: 9 * S.u;
 
             T {
@@ -1102,7 +1237,7 @@ export component SettingsWindow inherits Window {
             T {
                 text: "Hardware and operating system details";
                 s: 19;
-                color: #596080;
+                color: Theme.sub2;
                 x: 35 * S.u;
                 y: 78 * S.u;
             }
@@ -1111,7 +1246,7 @@ export component SettingsWindow inherits Window {
                 text: "PROCESSOR";
                 s: 16;
                 font-weight: 700;
-                color: #777b98;
+                color: Theme.sub3;
                 x: 35 * S.u;
                 y: 135 * S.u;
             }
@@ -1126,7 +1261,7 @@ export component SettingsWindow inherits Window {
             T {
                 text: root.cpu-cores + " logical cores";
                 s: 17;
-                color: #596080;
+                color: Theme.sub2;
                 x: 35 * S.u;
                 y: 197 * S.u;
             }
@@ -1135,7 +1270,7 @@ export component SettingsWindow inherits Window {
                 text: "MEMORY";
                 s: 16;
                 font-weight: 700;
-                color: #777b98;
+                color: Theme.sub3;
                 x: 35 * S.u;
                 y: 245 * S.u;
             }
@@ -1151,7 +1286,7 @@ export component SettingsWindow inherits Window {
                 text: "GRAPHICS";
                 s: 16;
                 font-weight: 700;
-                color: #777b98;
+                color: Theme.sub3;
                 x: 35 * S.u;
                 y: 322 * S.u;
             }
@@ -1166,7 +1301,7 @@ export component SettingsWindow inherits Window {
             T {
                 text: root.integrated-gpu;
                 s: 17;
-                color: #596080;
+                color: Theme.sub2;
                 x: 35 * S.u;
                 y: 382 * S.u;
             }
@@ -1175,7 +1310,7 @@ export component SettingsWindow inherits Window {
                 text: "OPERATING SYSTEM";
                 s: 16;
                 font-weight: 700;
-                color: #777b98;
+                color: Theme.sub3;
                 x: 35 * S.u;
                 y: 422 * S.u;
             }
@@ -1222,18 +1357,18 @@ export component SettingsWindow inherits Window {
             y: 285 * S.u;
             width: 465 * S.u;
             height: 250 * S.u;
-            background: #faf9fff0;
+            background: Theme.panel;
             backdrop-blur: 14 * S.u;
             border-width: 1px;
-            border-color: #c5c6dcd8;
+            border-color: Theme.win-border;
             border-radius: 20 * S.u;
             drop-shadow-blur: 22 * S.u;
-            drop-shadow-color: #151a3648;
+            drop-shadow-color: Theme.pshadow;
             drop-shadow-offset-y: 6 * S.u;
 
             T { text: "Skript update available"; s: 28; font-weight: 700; x: 28 * S.u; y: 28 * S.u; }
-            T { text: "Version " + root.update-version + " is ready to install."; s: 19; color: #323b60; x: 28 * S.u; y: 78 * S.u; }
-            T { text: "The installer will open in a terminal."; s: 17; color: #596080; x: 28 * S.u; y: 111 * S.u; }
+            T { text: "Version " + root.update-version + " is ready to install."; s: 19; color: Theme.sub; x: 28 * S.u; y: 78 * S.u; }
+            T { text: "The installer opens in a terminal; quit and reopen Skript afterward."; s: 16; color: Theme.sub2; x: 28 * S.u; y: 111 * S.u; }
 
             Card {
                 x: 28 * S.u; y: 169 * S.u; width: 190 * S.u; height: 48 * S.u;
@@ -1243,8 +1378,8 @@ export component SettingsWindow inherits Window {
             }
             Card {
                 x: 235 * S.u; y: 169 * S.u; width: 190 * S.u; height: 48 * S.u;
-                T { text: "Later"; s: 19; font-weight: 600; x: 0; y: 0; width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; }
-                TouchArea { mouse-cursor: pointer; clicked => { root.show-update = false; } }
+                T { text: "Skip version"; s: 19; font-weight: 600; x: 0; y: 0; width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.show-update = false; root.update-skip(); } }
             }
         }
     }
