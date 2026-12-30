@@ -225,7 +225,7 @@ impl AsrWorker {
             .kill_on_drop(true)
             .spawn()?;
 
-        for _ in 0..100 {
+        for _ in 0..300 {
             if let Some(status) = child.try_wait()? {
                 return Err(format!("ASR worker exited unexpectedly: {status}").into());
             }

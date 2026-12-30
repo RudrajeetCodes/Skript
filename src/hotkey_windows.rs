@@ -331,3 +331,35 @@ pub async fn run_with_commands(
     }
     Ok(())
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_default_shortcut() {
+        let shortcut = parse_shortcut("<Control><Shift>l");
+        assert!(shortcut.ctrl);
+        assert!(shortcut.shift);
+        assert!(!shortcut.alt);
+        assert!(!shortcut.win);
+        assert_eq!(shortcut.vk, 'L' as i32);
+    }
+
+    #[test]
+    fn parses_space_and_windows_modifier() {
+        let shortcut = parse_shortcut("<Super><Alt>space");
+        assert!(shortcut.win);
+        assert!(shortcut.alt);
+        assert!(!shortcut.ctrl);
+        assert_eq!(shortcut.vk, VK_SPACE as i32);
+    }
+
+    #[test]
+    fn parses_uppercase_and_character_keys() {
+        let shortcut = parse_shortcut("<Control>q");
+        assert!(shortcut.ctrl);
+        assert_eq!(shortcut.vk, 'Q' as i32);
+    }
+}

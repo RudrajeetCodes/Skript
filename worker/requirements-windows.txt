@@ -1,0 +1,3 @@
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+faster-whisper==1.2.1
+llama-cpp-python==0.3.38

@@ -56,6 +56,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
 }
 
 #[cfg(windows)]
+struct OverlayAnimation {
+    phase: i32,
+    started: std::time::Instant,
+    level: f32,
+    success: bool,
+}
+
+#[cfg(windows)]
 fn show_windows_overlay(overlay: &Overlay) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetSystemMetrics, SetForegroundWindow, SM_CXSCREEN, SM_CYSCREEN,
@@ -65,8 +73,8 @@ fn show_windows_overlay(overlay: &Overlay) {
     let scale = overlay.window().scale_factor().max(0.5);
     let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) } as f32;
     let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) } as f32;
-    let x = ((screen_width - 180.0 * scale) / 2.0).max(0.0) as i32;
-    let y = (screen_height * 0.10).max(24.0 * scale) as i32;
+    let x = ((screen_width - 156.0 * scale) / 2.0).max(0.0) as i32;
+    let y = (screen_height - 160.0 * scale).max(0.0) as i32;
 
     overlay
         .window()
@@ -80,6 +88,42 @@ fn show_windows_overlay(overlay: &Overlay) {
     }
 }
 
+#[cfg(windows)]
+fn update_overlay_animation(overlay: &Overlay, anim: &mut OverlayAnimation) {
+    let elapsed = anim.started.elapsed().as_secs_f32() * 1000.0;
+
+    match anim.phase {
+        1 if elapsed >= 440.0 => {
+            anim.phase = 2;
+            anim.started = std::time::Instant::now();
+        }
+        2 if elapsed >= 500.0 => {
+            anim.phase = 3;
+            anim.started = std::time::Instant::now();
+        }
+        5 if elapsed >= 1170.0 => {
+            anim.phase = 6;
+            anim.started = std::time::Instant::now();
+        }
+        6 if elapsed >= 480.0 => {
+            anim.phase = 0;
+            anim.level = 0.0;
+            let _ = overlay.window().hide();
+        }
+        _ => {}
+    }
+
+    let elapsed = if anim.phase == 0 {
+        0.0
+    } else {
+        anim.started.elapsed().as_secs_f32() * 1000.0
+    };
+    overlay.set_phase(anim.phase);
+    overlay.set_elapsed(elapsed);
+    overlay.set_level(anim.level);
+    overlay.set_success(anim.success);
+}
+
 pub fn run_settings(
     commands: UnboundedSender<BackendCommand>,
     ui_events: Receiver<UiEvent>,
@@ -91,6 +135,8 @@ pub fn run_settings(
     let overlay = Overlay::new()?;
     #[cfg(windows)]
     let _ = overlay.window().hide();
+    #[cfg(windows)]
+    overlay.set_dark_mode(crate::config::load_dark_mode());
     #[cfg(windows)]
     let weak_overlay = overlay.as_weak();
 
@@ -216,8 +262,14 @@ pub fn run_settings(
     });
 
     let commands_for_theme = commands.clone();
+    #[cfg(windows)]
+    let weak_overlay_for_theme = weak_overlay.clone();
     ui.on_dark_mode_toggled(move |enabled| {
         play_ui_click();
+        #[cfg(windows)]
+        if let Some(overlay) = weak_overlay_for_theme.upgrade() {
+            overlay.set_dark_mode(enabled);
+        }
         let _ = commands_for_theme.send(BackendCommand::SetDarkMode(enabled));
         if let Err(error) = crate::config::save_dark_mode(enabled) {
             eprintln!("[Skript] Could not save appearance setting: {error}");
@@ -302,8 +354,24 @@ pub fn run_settings(
     // Poll backend events on the Slint UI thread.
     let weak = ui.as_weak();
     let timer = Timer::default();
+    #[cfg(windows)]
+    let overlay_anim = Rc::new(RefCell::new(OverlayAnimation {
+        phase: 0,
+        started: std::time::Instant::now(),
+        level: 0.0,
+        success: true,
+    }));
+    #[cfg(windows)]
+    let weak_overlay_for_timer = weak_overlay.clone();
+    #[cfg(windows)]
+    let overlay_anim_for_timer = overlay_anim.clone();
 
-    timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
+    #[cfg(windows)]
+    let ui_tick_ms = 16;
+    #[cfg(not(windows))]
+    let ui_tick_ms = 50;
+
+    timer.start(TimerMode::Repeated, Duration::from_millis(ui_tick_ms), move || {
         while let Ok(event) = ui_events.try_recv() {
             match event {
                 UiEvent::ShowSettings => {
@@ -329,28 +397,55 @@ pub fn run_settings(
                         ui.set_status_detail(SharedString::from(detail));
                     }
                     #[cfg(windows)]
-                    if let Some(overlay) = weak_overlay.upgrade() {
+                    if let Some(overlay) = weak_overlay_for_timer.upgrade() {
+                        let mut anim = overlay_anim_for_timer.borrow_mut();
+                        let was_hidden = anim.phase == 0;
                         match kind {
                             crate::hotkey::RuntimeStatusKind::Recording => {
-                                overlay.set_processing(false);
-                                overlay.set_level(0.5);
-                                show_windows_overlay(&overlay);
+                                if was_hidden || anim.phase == 6 {
+                                    anim.phase = 1;
+                                    anim.started = std::time::Instant::now();
+                                    anim.level = 0.0;
+                                    anim.success = true;
+                                    show_windows_overlay(&overlay);
+                                } else if anim.phase == 5 {
+                                    anim.phase = 3;
+                                    anim.started = std::time::Instant::now();
+                                    anim.level = 0.0;
+                                }
                             }
                             crate::hotkey::RuntimeStatusKind::Processing => {
-                                overlay.set_processing(true);
-                                show_windows_overlay(&overlay);
+                                if was_hidden {
+                                    show_windows_overlay(&overlay);
+                                }
+                                anim.phase = 4;
+                                anim.started = std::time::Instant::now();
                             }
-                            crate::hotkey::RuntimeStatusKind::Idle
-                            | crate::hotkey::RuntimeStatusKind::Error => {
-                                let _ = overlay.window().hide();
+                            crate::hotkey::RuntimeStatusKind::Idle => {
+                                if anim.phase != 0 && anim.phase != 6 {
+                                    anim.phase = 5;
+                                    anim.started = std::time::Instant::now();
+                                    anim.success = true;
+                                }
+                            }
+                            crate::hotkey::RuntimeStatusKind::Error => {
+                                if was_hidden {
+                                    show_windows_overlay(&overlay);
+                                }
+                                anim.phase = 5;
+                                anim.started = std::time::Instant::now();
+                                anim.success = false;
                             }
                         }
+                        update_overlay_animation(&overlay, &mut anim);
                     }
                 }
                 UiEvent::RecordingLevel(level) => {
                     #[cfg(windows)]
-                    if let Some(overlay) = weak_overlay.upgrade() {
-                        overlay.set_level(level);
+                    if let Some(overlay) = weak_overlay_for_timer.upgrade() {
+                        let mut anim = overlay_anim_for_timer.borrow_mut();
+                        anim.level = level.clamp(0.0, 1.0);
+                        update_overlay_animation(&overlay, &mut anim);
                     }
                     #[cfg(not(windows))]
                     let _ = level;
@@ -365,6 +460,11 @@ pub fn run_settings(
                     }
                 }
             }
+        }
+        #[cfg(windows)]
+        if let Some(overlay) = weak_overlay_for_timer.upgrade() {
+            let mut anim = overlay_anim_for_timer.borrow_mut();
+            update_overlay_animation(&overlay, &mut anim);
         }
     });
 

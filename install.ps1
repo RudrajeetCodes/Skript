@@ -52,6 +52,14 @@ if (-not $PythonExe) {
 Write-Host "Using Python: $PythonExe"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
+Get-Process -Name "skript" -ErrorAction SilentlyContinue | ForEach-Object {
+    Write-Host "Closing running Skript..."
+    Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+}
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -and $_.CommandLine -like "*$InstallDir*worker*main.py*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
 $ReleaseUrl = "https://github.com/$Repo/releases/latest/download/$ArchiveName"
 $ModelUrl = "https://github.com/$Repo/releases/latest/download/$ModelAsset"
 $ArchivePath = Join-Path $env:TEMP $ArchiveName
@@ -86,7 +94,10 @@ $Pip = Join-Path $VenvDir "Scripts\pip.exe"
 if (-not (Test-Path $Pip)) {
     throw "Python virtual environment setup failed: $Pip was not created."
 }
-$Req = Join-Path $InstallDir "worker\requirements.txt"
+$Req = Join-Path $InstallDir "worker\requirements-windows.txt"
+if (-not (Test-Path $Req)) {
+    $Req = Join-Path $InstallDir "worker\requirements.txt"
+}
 if (Test-Path $Req) {
     & $Pip install --upgrade pip
     if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed." }
@@ -95,12 +106,37 @@ if (Test-Path $Req) {
 }
 
 $ExePath = Join-Path $InstallDir "skript.exe"
-$Desktop = [Environment]::GetFolderPath("Desktop")
+$IconPath = Join-Path $InstallDir "assets\icon.ico"
 $WshShell = New-Object -ComObject WScript.Shell
-$Shortcut = $WshShell.CreateShortcut((Join-Path $Desktop "Skript.lnk"))
-$Shortcut.TargetPath = $ExePath
-$Shortcut.WorkingDirectory = $InstallDir
-$Shortcut.Save()
+
+function New-SkriptShortcut([string]$Path) {
+    $Shortcut = $WshShell.CreateShortcut($Path)
+    $Shortcut.TargetPath = $ExePath
+    $Shortcut.WorkingDirectory = $InstallDir
+    if (Test-Path $IconPath) {
+        $Shortcut.IconLocation = $IconPath
+    }
+    $Shortcut.Save()
+}
+
+$Desktop = [Environment]::GetFolderPath("Desktop")
+New-SkriptShortcut (Join-Path $Desktop "Skript.lnk")
+$StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null
+New-SkriptShortcut (Join-Path $StartMenuDir "Skript.lnk")
+
+$UninstallScript = Join-Path $InstallDir "uninstall.ps1"
+$UninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Skript"
+New-Item -Force -Path $UninstallKey | Out-Null
+Set-ItemProperty -Path $UninstallKey -Name "DisplayName" -Value "Skript"
+Set-ItemProperty -Path $UninstallKey -Name "DisplayVersion" -Value "1.3.0"
+Set-ItemProperty -Path $UninstallKey -Name "Publisher" -Value "RudrajeetCodes"
+Set-ItemProperty -Path $UninstallKey -Name "InstallLocation" -Value $InstallDir
+Set-ItemProperty -Path $UninstallKey -Name "DisplayIcon" -Value $(if (Test-Path $IconPath) { $IconPath } else { $ExePath })
+Set-ItemProperty -Path $UninstallKey -Name "UninstallString" -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$UninstallScript`""
+Set-ItemProperty -Path $UninstallKey -Name "NoModify" -Value 1 -Type DWord
+Set-ItemProperty -Path $UninstallKey -Name "NoRepair" -Value 1 -Type DWord
+Set-ItemProperty -Path $UninstallKey -Name "InstallDate" -Value (Get-Date -Format "yyyyMMdd")
 
 Write-Host "Skript installed to $InstallDir!" -ForegroundColor Green
-Write-Host "Run $ExePath or use the Desktop shortcut."
+Write-Host "Open Skript from the Start Menu, Desktop shortcut, or $ExePath."
