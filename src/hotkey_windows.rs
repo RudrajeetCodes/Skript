@@ -10,7 +10,57 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use crate::asr::AsrWorker;
 use crate::audio::AudioRecorder;
 use crate::audio_processor::preprocess;
-use crate::hotkey::{BackendCommand, RuntimeStatusKind, UiEvent};
+
+pub enum BackendCommand {
+    Quit,
+    SetKeybind(String),
+    SetDarkMode(bool),
+    SetGpuEnabled(bool),
+    OpenUpdate,
+    SkipUpdate(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeStatusKind {
+    Idle,
+    Recording,
+    Processing,
+    Error,
+}
+
+impl RuntimeStatusKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Recording => "recording",
+            Self::Processing => "processing",
+            Self::Error => "error",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Idle",
+            Self::Recording => "Recording",
+            Self::Processing => "Processing",
+            Self::Error => "Error",
+        }
+    }
+}
+
+pub enum UiEvent {
+    ShowSettings,
+    KeybindChanged(String),
+    UpdateAvailable(String),
+    StatusChanged {
+        kind: RuntimeStatusKind,
+        detail: String,
+    },
+    WorkerStatus {
+        gpu_active: bool,
+        model_loaded: bool,
+    },
+}
 
 const MAX_RECORDING_DURATION: Duration = Duration::from_secs(60);
 
@@ -113,7 +163,7 @@ fn type_unicode_text(text: &str) {
 }
 
 fn send_status(ui_events: &Sender<UiEvent>, kind: RuntimeStatusKind, detail: impl Into<String>) {
-    let _ = ui_events.send(UiEvent::Status {
+    let _ = ui_events.send(UiEvent::StatusChanged {
         kind,
         detail: detail.into(),
     });
@@ -184,7 +234,7 @@ pub async fn run_with_commands(
                                 asr_worker = AsrWorker::start().await.ok();
                             }
                             if let Some(worker) = asr_worker.as_mut() {
-                                if let Ok(text) = worker.transcribe(&processed).await {
+                                if let Ok(text) = worker.transcribe(&processed, "default").await {
                                     let trimmed = text.trim();
                                     if !trimmed.is_empty() {
                                         type_unicode_text(trimmed);

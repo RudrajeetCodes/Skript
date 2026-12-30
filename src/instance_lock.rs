@@ -3,7 +3,6 @@ use std::{
     env,
     fs::{File, OpenOptions},
     io::{self, Write},
-    os::unix::net::UnixStream,
     path::PathBuf,
     thread,
     time::Duration,
@@ -48,8 +47,9 @@ impl InstanceLock {
                 let mut connected = false;
 
                 // Allow the existing instance time to become ready.
+                #[cfg(unix)]
                 for _ in 0..20 {
-                    if let Ok(mut stream) = UnixStream::connect(&socket_path) {
+                    if let Ok(mut stream) = std::os::unix::net::UnixStream::connect(&socket_path) {
                         stream.write_all(b"SHOW_SETTINGS\n")?;
                         connected = true;
                         break;
