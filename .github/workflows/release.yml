@@ -81,6 +81,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Download pinned speech model
+        shell: bash
+        run: |
+          set -euo pipefail
+          model_dir="models/hinglish/ct2/int8"
+          source="https://huggingface.co/MSpider3/whisper-hindi2hinglish-swift-ct2/resolve/484362f23d657c07c2762ce1c52d7b4a7ab49d25"
+          mkdir -p "$model_dir"
+          entries=(
+            "config.json:7dcc85f06f98312a1146df7f28959c358c87ab3d01c369eacd4b22f1ec2c43e4"
+            "model.bin:223a6e80ea056a01a7bf748a44e7a1c11ab79601ce5f84720365aac38565b87f"
+            "preprocessor_config.json:a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d"
+            "tokenizer.json:7e146198186d5e3b9ce7d9d7f131b69b44569eaed9ad64a5516629a6c6a865c4"
+            "vocabulary.json:22f3cb2fc2be1545b9a7db8e993ddd59aeccadfbc7d7b00ca517ca8960864766"
+          )
+          for entry in "${entries[@]}"; do
+            file="${entry%%:*}"
+            expected="${entry#*:}"
+            curl -fL --retry 5 --retry-all-errors "$source/$file" -o "$model_dir/$file"
+            echo "$expected  $model_dir/$file" | sha256sum -c -
+          done
       - name: Build Windows release binary
         run: cargo build --release --locked
       - name: Package Windows release archive
@@ -107,3 +127,4 @@ jobs:
             dist/skript-windows-x86_64.zip \
             dist/skript-windows-x86_64.zip.sha256 \
             --clobber
+          gh release edit "${tag}" --title "Skript ${tag}" --notes "Linux x86_64 and Windows x86_64 release. Includes the light/dark theme settings UI, updated quill icons, the offline MSpider3/whisper-hindi2hinglish-swift-ct2 CTranslate2 INT8 speech model, and a separately checksummed 1.1 GB Qwen2.5-1.5B-Instruct Q4_K_M local text-formatting model. The Windows archive is skript-windows-x86_64.zip. See README.md and MODEL-LICENSE.md for details and model attribution/licensing."
