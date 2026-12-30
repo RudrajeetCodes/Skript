@@ -442,7 +442,7 @@ def main():
 
             server.server_close()
             if SOCKET_PATH is not None:
-            SOCKET_PATH.unlink(missing_ok=True)
+                SOCKET_PATH.unlink(missing_ok=True)
 
             print("[ASR] Shutdown complete.", flush=True)
 

@@ -11,6 +11,10 @@ use crate::asr::AsrWorker;
 use crate::audio::AudioRecorder;
 use crate::audio_processor::preprocess;
 
+pub fn gpu_acceleration_enabled() -> bool {
+    crate::config::load_gpu_enabled()
+}
+
 pub enum BackendCommand {
     Quit,
     SetKeybind(String),
@@ -250,7 +254,7 @@ pub async fn run_with_commands(
         }
     }
 
-    if let Some(worker) = asr_worker.as_mut() {
+    if let Some(worker) = asr_worker.take() {
         let _ = worker.shutdown().await;
     }
     Ok(())

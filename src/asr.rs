@@ -252,34 +252,45 @@ impl AsrWorker {
             return;
         }
 
-        let Some(pid) = child.id() else {
+        #[cfg(windows)]
+        {
+            println!("[Skript] Stopping ASR worker...");
+            let _ = child.kill().await;
             let _ = child.wait().await;
             return;
-        };
+        }
 
-        println!("[Skript] Requesting graceful ASR shutdown...");
-
-        let _ = Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
-
-        match timeout(SHUTDOWN_TIMEOUT, child.wait()).await {
-            Ok(Ok(_)) => {
-                println!("[Skript] ASR worker stopped gracefully.");
-            }
-
-            Ok(Err(error)) => {
-                eprintln!("[Skript] Error waiting for ASR worker: {error}");
-            }
-
-            Err(_) => {
-                eprintln!("[Skript] Graceful shutdown timed out. Force killing worker...");
-
-                let _ = child.kill().await;
+        #[cfg(unix)]
+        {
+            let Some(pid) = child.id() else {
                 let _ = child.wait().await;
+                return;
+            };
+
+            println!("[Skript] Requesting graceful ASR shutdown...");
+
+            let _ = Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .await;
+
+            match timeout(SHUTDOWN_TIMEOUT, child.wait()).await {
+                Ok(Ok(_)) => {
+                    println!("[Skript] ASR worker stopped gracefully.");
+                }
+
+                Ok(Err(error)) => {
+                    eprintln!("[Skript] Error waiting for ASR worker: {error}");
+                }
+
+                Err(_) => {
+                    eprintln!("[Skript] Graceful shutdown timed out. Force killing worker...");
+
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                }
             }
         }
     }

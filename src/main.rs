@@ -15,55 +15,104 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .expect("Failed to create Skript runtime");
 
         runtime.block_on(async move {
-            let socket_path = skript::instance_lock::InstanceLock::control_socket_path()
-                .expect("Could not determine control socket path");
+            #[cfg(unix)]
+            let control_task = {
+                let socket_path = skript::instance_lock::InstanceLock::control_socket_path()
+                    .expect("Could not determine control socket path");
 
-            if socket_path.exists() {
-                let _ = std::fs::remove_file(&socket_path);
-            }
-
-            let listener = match tokio::net::UnixListener::bind(&socket_path) {
-                Ok(listener) => listener,
-                Err(error) => {
-                    eprintln!("[Skript] Could not start control socket: {error}");
-                    return;
+                if socket_path.exists() {
+                    let _ = std::fs::remove_file(&socket_path);
                 }
+
+                let listener = match tokio::net::UnixListener::bind(&socket_path) {
+                    Ok(listener) => listener,
+                    Err(error) => {
+                        eprintln!("[Skript] Could not start control socket: {error}");
+                        return;
+                    }
+                };
+
+                println!("[Skript] Instance control socket ready.");
+
+                let ui_sender = ui_tx.clone();
+
+                tokio::spawn(async move {
+                    loop {
+                        let (mut stream, _) = match listener.accept().await {
+                            Ok(connection) => connection,
+                            Err(error) => {
+                                eprintln!("[Skript] Control socket error: {error}");
+                                break;
+                            }
+                        };
+
+                        use tokio::io::AsyncReadExt;
+
+                        let mut message = String::new();
+
+                        if stream.read_to_string(&mut message).await.is_ok()
+                            && message.trim() == "SHOW_SETTINGS"
+                        {
+                            println!("[Skript] Received Settings activation request.");
+
+                            let _ = ui_sender.send(skript::hotkey::UiEvent::ShowSettings);
+                        }
+                    }
+                })
             };
 
-            println!("[Skript] Instance control socket ready.");
-
-            let ui_sender = ui_tx.clone();
-
-            let control_task = tokio::spawn(async move {
-                loop {
-                    let (mut stream, _) = match listener.accept().await {
-                        Ok(connection) => connection,
-                        Err(error) => {
-                            eprintln!("[Skript] Control socket error: {error}");
-                            break;
-                        }
-                    };
-
-                    use tokio::io::AsyncReadExt;
-
-                    let mut message = String::new();
-
-                    if stream.read_to_string(&mut message).await.is_ok()
-                        && message.trim() == "SHOW_SETTINGS"
-                    {
-                        println!("[Skript] Received Settings activation request.");
-
-                        let _ = ui_sender.send(skript::hotkey::UiEvent::ShowSettings);
+            #[cfg(windows)]
+            let control_task = {
+                let addr = skript::instance_lock::WINDOWS_CONTROL_ADDR;
+                let listener = match tokio::net::TcpListener::bind(addr).await {
+                    Ok(listener) => listener,
+                    Err(error) => {
+                        eprintln!("[Skript] Could not start control socket: {error}");
+                        return;
                     }
-                }
-            });
+                };
+
+                println!("[Skript] Instance control socket ready.");
+
+                let ui_sender = ui_tx.clone();
+
+                tokio::spawn(async move {
+                    loop {
+                        let (mut stream, _) = match listener.accept().await {
+                            Ok(connection) => connection,
+                            Err(error) => {
+                                eprintln!("[Skript] Control socket error: {error}");
+                                break;
+                            }
+                        };
+
+                        use tokio::io::AsyncReadExt;
+
+                        let mut message = String::new();
+
+                        if stream.read_to_string(&mut message).await.is_ok()
+                            && message.trim() == "SHOW_SETTINGS"
+                        {
+                            println!("[Skript] Received Settings activation request.");
+
+                            let _ = ui_sender.send(skript::hotkey::UiEvent::ShowSettings);
+                        }
+                    }
+                })
+            };
 
             if let Err(error) = skript::hotkey::run_with_commands(command_rx, ui_tx).await {
                 eprintln!("[Skript] Backend error: {error}");
             }
 
             control_task.abort();
-            let _ = std::fs::remove_file(&socket_path);
+
+            #[cfg(unix)]
+            if let Ok(socket_path) =
+                skript::instance_lock::InstanceLock::control_socket_path()
+            {
+                let _ = std::fs::remove_file(&socket_path);
+            }
         });
     });
 
