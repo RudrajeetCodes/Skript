@@ -71,6 +71,7 @@ fn show_windows_overlay(overlay: &Overlay) {
         GetForegroundWindow, GetSystemMetrics, SetForegroundWindow, SM_CXSCREEN, SM_CYSCREEN,
     };
 
+    overlay.set_dark_mode(crate::config::load_dark_mode());
     let previous = unsafe { GetForegroundWindow() };
     let scale = overlay.window().scale_factor().max(0.5);
     let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) } as f32;

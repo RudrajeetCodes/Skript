@@ -103,6 +103,22 @@ the original ASR transcript. The formatter is prompted to preserve Hinglish
 code-switching in Roman Hindi and never translate it; its Hinglish quality still depends on
 the spoken sample and is not guaranteed by the model's multilingual label.
 
+Common Indian first names and surnames are normalized to standard spelling and
+capitalization (for example, `rahul` becomes `Rahul`, `pooja`/`puja` becomes
+`Pooja`). To spell personal names the way you want, create a `names.txt` file
+at `~/.config/skript/names.txt` (or `%APPDATA%\skript\names.txt` on Windows),
+one entry per line. Put the canonical spelling on the left and, optionally,
+its common alternate spellings after `=`:
+
+```
+Rahul = rahul, raahul
+Priya Sharma = priya sharma, priya sarma
+```
+
+Lines starting with `#` are ignored. Set `SKRIPT_FORMATTER_NAMES_FILE` to use a
+different file, or `SKRIPT_FORMATTER_NAMES` to pass names inline. Names in
+emails, URLs, and file paths are left untouched.
+
 ## Technology
 
 - Rust

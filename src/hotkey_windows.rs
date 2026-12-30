@@ -283,6 +283,32 @@ fn parse_shortcut(spec: &str) -> ParsedShortcut {
     }
 }
 
+fn shortcut_display(spec: &str) -> String {
+    let lower = spec.to_lowercase();
+    let mut parts = Vec::new();
+    if lower.contains("<control>") || lower.contains("<ctrl>") {
+        parts.push("Ctrl".to_owned());
+    }
+    if lower.contains("<shift>") {
+        parts.push("Shift".to_owned());
+    }
+    if lower.contains("<alt>") {
+        parts.push("Alt".to_owned());
+    }
+    if lower.contains("<super>") || lower.contains("<win>") {
+        parts.push("Super".to_owned());
+    }
+    let key = lower.rsplit('>').next().unwrap_or("").trim();
+    if !key.is_empty() {
+        parts.push(if key == "space" {
+            "Space".to_owned()
+        } else {
+            key.to_uppercase()
+        });
+    }
+    parts.join(" + ")
+}
+
 fn is_key_down(vk: i32) -> bool {
     unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
 }
@@ -345,9 +371,11 @@ pub async fn run_with_commands(
     ui_events: Sender<UiEvent>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut asr_worker: Option<AsrWorker> = None;
-    let mut shortcut = parse_shortcut(&crate::config::load_keybind());
+    let initial_keybind = crate::config::load_keybind();
+    let mut shortcut = parse_shortcut(&initial_keybind);
     HOTKEY_SPEC.store(pack_shortcut(&shortcut), Ordering::Relaxed);
     HOTKEY_SUPPRESSED_VK.store(0, Ordering::Relaxed);
+    let _ = ui_events.send(UiEvent::KeybindChanged(shortcut_display(&initial_keybind)));
 
     let (hotkey_tx, mut hotkey_rx) = tokio::sync::mpsc::unbounded_channel();
     let _ = HOTKEY_EVENT_TX.set(hotkey_tx);
@@ -375,10 +403,22 @@ pub async fn run_with_commands(
                 match cmd {
                     BackendCommand::Quit => break,
                     BackendCommand::SetKeybind(kb) => {
+                        let kb = kb.trim().to_owned();
+                        if kb.is_empty() {
+                            eprintln!("[Skript] Ignoring an empty shortcut.");
+                            continue;
+                        }
                         shortcut = parse_shortcut(&kb);
                         HOTKEY_SPEC.store(pack_shortcut(&shortcut), Ordering::Relaxed);
                         HOTKEY_SUPPRESSED_VK.store(0, Ordering::Relaxed);
-                        let _ = ui_events.send(UiEvent::KeybindChanged(kb));
+                        let shortcut_id = crate::config::load_shortcut_id().unwrap_or_default();
+                        if let Err(error) = crate::config::save_keybind(&kb, &shortcut_id) {
+                            eprintln!("[Skript] Could not save keybind: {error}");
+                        } else {
+                            println!("[Skript] Keybind saved: {kb}");
+                        }
+                        let _ = ui_events
+                            .send(UiEvent::KeybindChanged(shortcut_display(&kb)));
                     }
                     BackendCommand::SetGpuEnabled(_) => {
                         if let Some(worker) = asr_worker.as_mut() {
