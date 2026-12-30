@@ -42,6 +42,39 @@ function Find-Python {
     return $null
 }
 
+function Ensure-VcRuntime {
+    $required = @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")
+    $missing = @()
+    foreach ($dll in $required) {
+        if (-not (Test-Path (Join-Path $env:SystemRoot "System32\$dll"))) {
+            $missing += $dll
+        }
+    }
+    if ($missing.Count -eq 0) { return }
+
+    Write-Host "Installing Microsoft Visual C++ Runtime (missing: $($missing -join ', '))..."
+    $vcInstaller = Join-Path $env:TEMP "vc_redist.x64.exe"
+    Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile $vcInstaller
+
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    try {
+        if ($isAdmin) {
+            $proc = Start-Process -FilePath $vcInstaller -ArgumentList "/install", "/quiet", "/norestart" -Wait -PassThru
+        } else {
+            $proc = Start-Process -FilePath $vcInstaller -ArgumentList "/install", "/quiet", "/norestart" -Verb RunAs -Wait -PassThru
+        }
+    } catch {
+        throw "Installing Microsoft Visual C++ Runtime needs administrator approval. Approve the UAC prompt, or install https://aka.ms/vs/17/release/vc_redist.x64.exe manually and rerun the installer."
+    }
+    Remove-Item $vcInstaller -Force -ErrorAction SilentlyContinue
+
+    if ($null -ne $proc.ExitCode -and $proc.ExitCode -eq 3010) {
+        Write-Host "Visual C++ Runtime installed. A Windows restart is recommended before using Skript." -ForegroundColor Yellow
+    } elseif ($null -ne $proc.ExitCode -and $proc.ExitCode -ne 0) {
+        throw "Microsoft Visual C++ Runtime installation failed with exit code $($proc.ExitCode). Install https://aka.ms/vs/17/release/vc_redist.x64.exe manually and rerun."
+    }
+}
+
 Write-Host "Installing Skript for Windows..." -ForegroundColor Cyan
 
 $PythonExe = Find-Python
@@ -102,6 +135,7 @@ if (Test-Path $Req) {
     & $VenvPython -m pip install --disable-pip-version-check -r $Req
     if ($LASTEXITCODE -ne 0) { throw "Python dependency installation failed." }
 }
+Ensure-VcRuntime
 
 $ExePath = Join-Path $InstallDir "skript.exe"
 $IconPath = Join-Path $InstallDir "assets\icon.ico"
