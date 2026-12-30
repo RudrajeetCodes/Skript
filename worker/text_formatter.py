@@ -318,6 +318,14 @@ def is_model_loaded() -> bool:
     return _model is not None
 
 
+def unload_model() -> bool:
+    global _model
+    with _model_lock:
+        loaded = _model is not None
+        _model = None
+    return loaded
+
+
 def warm_formatter() -> None:
     """Load once in the background when the saved setting enables formatting."""
     try:

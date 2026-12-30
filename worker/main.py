@@ -1,11 +1,13 @@
 
 import ctypes
+import gc
 import json
 import os
 import signal
 import socketserver
 import sysconfig
 import threading
+import time
 from pathlib import Path
 
 # Privacy and offline settings.
@@ -20,6 +22,7 @@ from text_formatter import (
     format_transcription,
     is_model_loaded as is_formatter_model_loaded,
     model_path,
+    unload_model as unload_formatter_model,
 )
 
 
@@ -71,6 +74,31 @@ if GPU_REQUESTED:
 
 ASR_DEVICE = "cuda" if GPU_REQUESTED else "cpu"
 model = None
+last_activity = time.monotonic()
+active_requests = 0
+IDLE_UNLOAD_SECONDS = int(os.environ.get("SKRIPT_WORKER_IDLE_UNLOAD_SECONDS", "120"))
+
+
+def _release_free_memory():
+    gc.collect()
+    if os.name == "nt":
+        try:
+            kernel32 = ctypes.windll.kernel32
+            psapi = ctypes.windll.psapi
+            kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+            psapi.EmptyWorkingSet.argtypes = [ctypes.c_void_p]
+            psapi.EmptyWorkingSet.restype = ctypes.c_int
+            psapi.EmptyWorkingSet(kernel32.GetCurrentProcess())
+        except Exception:
+            pass
+    else:
+        try:
+            trim = ctypes.CDLL(None).malloc_trim
+            trim.argtypes = [ctypes.c_size_t]
+            trim.restype = ctypes.c_int
+            trim(0)
+        except Exception:
+            pass
 
 
 _gpu_libraries_preloaded = False
@@ -206,6 +234,7 @@ def read_exact(stream, size):
 class ASRHandler(socketserver.StreamRequestHandler):
 
     def handle(self):
+        global active_requests, last_activity
         while True:
             line = self.rfile.readline(65_537)
 
@@ -214,6 +243,9 @@ class ASRHandler(socketserver.StreamRequestHandler):
 
             if len(line) > 65_536:
                 break
+
+            last_activity = time.monotonic()
+            active_requests += 1
 
             try:
                 request = json.loads(line)
@@ -328,12 +360,17 @@ class ASRHandler(socketserver.StreamRequestHandler):
                 # Let Whisper identify English-only speech while retaining
                 # code-switching for Hinglish. Formatter output is Roman Hindi.
                 try:
-                    transcription, info = _transcribe(recognizer, audio)
-                except Exception as error:
-                    if ASR_DEVICE != "cuda":
-                        raise
-                    recognizer = fallback_to_cpu(error)
-                    transcription, info = _transcribe(recognizer, audio)
+                    try:
+                        transcription, info = _transcribe(recognizer, audio)
+                    except Exception as error:
+                        if ASR_DEVICE != "cuda":
+                            raise
+                        recognizer = fallback_to_cpu(error)
+                        transcription, info = _transcribe(recognizer, audio)
+                finally:
+                    # The handler loop is long-lived; drop the local model
+                    # reference so idle unload can actually release memory.
+                    recognizer = None
 
                 self.respond({
                     "status": "ok",
@@ -351,6 +388,9 @@ class ASRHandler(socketserver.StreamRequestHandler):
                     "status": "error",
                     "message": str(error),
                 })
+            finally:
+                active_requests -= 1
+                last_activity = time.monotonic()
 
     def respond(self, data):
         response = json.dumps(data).encode("utf-8") + b"\n"
@@ -430,9 +470,27 @@ def main():
                     handle_shutdown(None, None)
                     return
 
+        def monitor_idle():
+            global model
+            while not shutdown_started.wait(15):
+                if active_requests > 0:
+                    continue
+                if time.monotonic() - last_activity < IDLE_UNLOAD_SECONDS:
+                    continue
+                unloaded = False
+                if model is not None:
+                    model = None
+                    unloaded = True
+                if unload_formatter_model():
+                    unloaded = True
+                if unloaded:
+                    _release_free_memory()
+                    print("[ASR] Unloaded idle models to free memory.", flush=True)
+
         signal.signal(signal.SIGTERM, handle_shutdown)
         signal.signal(signal.SIGINT, handle_shutdown)
         threading.Thread(target=monitor_parent, daemon=True).start()
+        threading.Thread(target=monitor_idle, daemon=True).start()
 
         try:
             server.serve_forever()

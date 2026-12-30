@@ -133,6 +133,156 @@ fn update_overlay_animation(overlay: &Overlay, anim: &mut OverlayAnimation) {
     overlay.set_success(anim.success);
 }
 
+struct UiPump {
+    weak: slint::Weak<SettingsWindow>,
+    ui_events: Receiver<UiEvent>,
+    #[cfg(windows)]
+    tray_events: Receiver<crate::tray_windows::TrayEvent>,
+    #[cfg(windows)]
+    commands: UnboundedSender<BackendCommand>,
+    #[cfg(windows)]
+    weak_overlay: slint::Weak<Overlay>,
+    #[cfg(windows)]
+    overlay_anim: Rc<RefCell<OverlayAnimation>>,
+}
+
+impl UiPump {
+    fn drain(&mut self) {
+        #[cfg(windows)]
+        while let Ok(event) = self.tray_events.try_recv() {
+            match event {
+                crate::tray_windows::TrayEvent::Open => {
+                    if let Some(ui) = self.weak.upgrade() {
+                        let _ = ui.window().set_minimized(false);
+                        let _ = ui.window().show();
+                    }
+                }
+                crate::tray_windows::TrayEvent::Quit => {
+                    let _ = self.commands.send(BackendCommand::Quit);
+                    let _ = slint::quit_event_loop();
+                }
+            }
+        }
+
+        while let Ok(event) = self.ui_events.try_recv() {
+            match event {
+                UiEvent::ShowSettings => {
+                    if let Some(ui) = self.weak.upgrade() {
+                        let _ = ui.window().set_minimized(false);
+                        let _ = ui.window().show();
+                    }
+                }
+                UiEvent::KeybindChanged(keybind) => {
+                    if let Some(ui) = self.weak.upgrade() {
+                        ui.set_keybind(SharedString::from(keybind));
+                    }
+                }
+                UiEvent::UpdateAvailable(version) => {
+                    if let Some(ui) = self.weak.upgrade() {
+                        ui.set_update_version(SharedString::from(version));
+                        ui.set_show_update(true);
+                    }
+                }
+                UiEvent::StatusChanged { kind, detail } => {
+                    if let Some(ui) = self.weak.upgrade() {
+                        ui.set_status_kind(SharedString::from(kind.as_str()));
+                        ui.set_status_label(SharedString::from(kind.label()));
+                        ui.set_status_detail(SharedString::from(detail));
+                    }
+                    #[cfg(windows)]
+                    if let Some(overlay) = self.weak_overlay.upgrade() {
+                        let mut anim = self.overlay_anim.borrow_mut();
+                        let was_hidden = anim.phase == 0;
+                        match kind {
+                            crate::hotkey::RuntimeStatusKind::Recording => {
+                                if was_hidden || anim.phase == 6 {
+                                    anim.phase = 1;
+                                    anim.started = std::time::Instant::now();
+                                    anim.level = 0.0;
+                                    anim.target_level = 0.0;
+                                    anim.success = true;
+                                    show_windows_overlay(&overlay);
+                                } else if anim.phase == 5 {
+                                    anim.phase = 3;
+                                    anim.started = std::time::Instant::now();
+                                    anim.level = 0.0;
+                                    anim.target_level = 0.0;
+                                }
+                            }
+                            crate::hotkey::RuntimeStatusKind::Processing => {
+                                if was_hidden {
+                                    show_windows_overlay(&overlay);
+                                }
+                                anim.phase = 4;
+                                anim.started = std::time::Instant::now();
+                            }
+                            crate::hotkey::RuntimeStatusKind::Idle => {
+                                if anim.phase != 0 && anim.phase != 6 {
+                                    anim.phase = 5;
+                                    anim.started = std::time::Instant::now();
+                                    anim.success = true;
+                                }
+                            }
+                            crate::hotkey::RuntimeStatusKind::Error => {
+                                if was_hidden {
+                                    show_windows_overlay(&overlay);
+                                }
+                                anim.phase = 5;
+                                anim.started = std::time::Instant::now();
+                                anim.success = false;
+                            }
+                        }
+                    }
+                }
+                UiEvent::RecordingLevel(level) => {
+                    #[cfg(windows)]
+                    {
+                        let mut anim = self.overlay_anim.borrow_mut();
+                        anim.target_level = level.clamp(0.0, 1.0);
+                    }
+                    #[cfg(not(windows))]
+                    let _ = level;
+                }
+                UiEvent::WorkerStatus {
+                    gpu_active,
+                    model_loaded,
+                } => {
+                    if let Some(ui) = self.weak.upgrade() {
+                        ui.set_gpu_active(gpu_active);
+                        ui.set_model_loaded(model_loaded);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn animate(&self) {
+        if let Some(overlay) = self.weak_overlay.upgrade() {
+            let mut anim = self.overlay_anim.borrow_mut();
+            if anim.phase != 0 {
+                update_overlay_animation(&overlay, &mut anim);
+            }
+        }
+    }
+
+    fn delay(&self) -> Duration {
+        #[cfg(windows)]
+        if self.overlay_anim.borrow().phase != 0 {
+            return Duration::from_millis(16);
+        }
+        Duration::from_millis(50)
+    }
+
+    fn run_cycle(mut self) {
+        self.drain();
+        #[cfg(windows)]
+        self.animate();
+        let delay = self.delay();
+        slint::Timer::single_shot(delay, move || self.run_cycle());
+    }
+}
+
 pub fn run_settings(
     commands: UnboundedSender<BackendCommand>,
     ui_events: Receiver<UiEvent>,
@@ -386,141 +536,19 @@ pub fn run_settings(
         let _ = slint::quit_event_loop();
     });
 
-    // Poll backend events on the Slint UI thread.
-    let weak = ui.as_weak();
-    let timer = Timer::default();
-    #[cfg(windows)]
-    let overlay_anim = Rc::new(RefCell::new(OverlayAnimation {
-        phase: 0,
-        started: std::time::Instant::now(),
-        clock_started: std::time::Instant::now(),
-        level: 0.0,
-        target_level: 0.0,
-        success: true,
-    }));
-    #[cfg(windows)]
-    let weak_overlay_for_timer = weak_overlay.clone();
-    #[cfg(windows)]
-    let overlay_anim_for_timer = overlay_anim.clone();
-
-    #[cfg(windows)]
-    let ui_tick_ms = 16;
-    #[cfg(not(windows))]
-    let ui_tick_ms = 50;
-
-    timer.start(TimerMode::Repeated, Duration::from_millis(ui_tick_ms), move || {
+    let pump = UiPump {
+        weak: ui.as_weak(),
+        ui_events,
         #[cfg(windows)]
-        while let Ok(event) = tray_events_rx.try_recv() {
-            match event {
-                crate::tray_windows::TrayEvent::Open => {
-                    if let Some(ui) = weak.upgrade() {
-                        let _ = ui.window().set_minimized(false);
-                        let _ = ui.window().show();
-                    }
-                }
-                crate::tray_windows::TrayEvent::Quit => {
-                    let _ = commands_for_tray.send(BackendCommand::Quit);
-                    let _ = slint::quit_event_loop();
-                }
-            }
-        }
-        while let Ok(event) = ui_events.try_recv() {
-            match event {
-                UiEvent::ShowSettings => {
-                    if let Some(ui) = weak.upgrade() {
-                        let _ = ui.window().set_minimized(false);
-                        let _ = ui.window().show();
-                    }
-                }
-                UiEvent::KeybindChanged(keybind) => {
-                    if let Some(ui) = weak.upgrade() {
-                        ui.set_keybind(SharedString::from(keybind));
-                    }
-                }
-                UiEvent::UpdateAvailable(version) => {
-                    if let Some(ui) = weak.upgrade() {
-                        ui.set_update_version(SharedString::from(version));
-                        ui.set_show_update(true);
-                    }
-                }
-                UiEvent::StatusChanged { kind, detail } => {
-                    if let Some(ui) = weak.upgrade() {
-                        ui.set_status_kind(SharedString::from(kind.as_str()));
-                        ui.set_status_label(SharedString::from(kind.label()));
-                        ui.set_status_detail(SharedString::from(detail));
-                    }
-                    #[cfg(windows)]
-                    if let Some(overlay) = weak_overlay_for_timer.upgrade() {
-                        let mut anim = overlay_anim_for_timer.borrow_mut();
-                        let was_hidden = anim.phase == 0;
-                        match kind {
-                            crate::hotkey::RuntimeStatusKind::Recording => {
-                                if was_hidden || anim.phase == 6 {
-                                    anim.phase = 1;
-                                    anim.started = std::time::Instant::now();
-                                    anim.level = 0.0;
-                                    anim.target_level = 0.0;
-                                    anim.success = true;
-                                    show_windows_overlay(&overlay);
-                                } else if anim.phase == 5 {
-                                    anim.phase = 3;
-                                    anim.started = std::time::Instant::now();
-                                    anim.level = 0.0;
-                                    anim.target_level = 0.0;
-                                }
-                            }
-                            crate::hotkey::RuntimeStatusKind::Processing => {
-                                if was_hidden {
-                                    show_windows_overlay(&overlay);
-                                }
-                                anim.phase = 4;
-                                anim.started = std::time::Instant::now();
-                            }
-                            crate::hotkey::RuntimeStatusKind::Idle => {
-                                if anim.phase != 0 && anim.phase != 6 {
-                                    anim.phase = 5;
-                                    anim.started = std::time::Instant::now();
-                                    anim.success = true;
-                                }
-                            }
-                            crate::hotkey::RuntimeStatusKind::Error => {
-                                if was_hidden {
-                                    show_windows_overlay(&overlay);
-                                }
-                                anim.phase = 5;
-                                anim.started = std::time::Instant::now();
-                                anim.success = false;
-                            }
-                        }
-                        update_overlay_animation(&overlay, &mut anim);
-                    }
-                }
-                UiEvent::RecordingLevel(level) => {
-                    #[cfg(windows)]
-                    {
-                        let mut anim = overlay_anim_for_timer.borrow_mut();
-                        anim.target_level = level.clamp(0.0, 1.0);
-                    }
-                    #[cfg(not(windows))]
-                    let _ = level;
-                }
-                UiEvent::WorkerStatus {
-                    gpu_active,
-                    model_loaded,
-                } => {
-                    if let Some(ui) = weak.upgrade() {
-                        ui.set_gpu_active(gpu_active);
-                        ui.set_model_loaded(model_loaded);
-                    }
-                }
-            }
-        }
+        tray_events: tray_events_rx,
         #[cfg(windows)]
-        if let Some(overlay) = weak_overlay_for_timer.upgrade() {
-            let mut anim = overlay_anim_for_timer.borrow_mut();
-            update_overlay_animation(&overlay, &mut anim);
-        }
-    });
+        commands: commands_for_tray,
+        #[cfg(windows)]
+        weak_overlay: weak_overlay.clone(),
+        #[cfg(windows)]
+        overlay_anim,
+    };
+    slint::Timer::single_shot(Duration::from_millis(50), move || pump.run_cycle());
 
     let _ = ui.show();
 

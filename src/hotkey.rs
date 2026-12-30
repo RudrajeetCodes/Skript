@@ -36,7 +36,7 @@ const EXTENSION_ID: &str = "skript-overlay@local";
 const APP_ID: &str = "io.github.rudrajeetcodes.skript";
 const DEFAULT_MICROPHONE: &str = "Default Microphone";
 const MAX_RECORDING_DURATION: Duration = Duration::from_secs(120);
-const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 pub(crate) fn gpu_acceleration_enabled() -> bool {
     env::var("SKRIPT_USE_GPU")
@@ -619,10 +619,28 @@ fn send_status(ui_events: &Sender<UiEvent>, kind: RuntimeStatusKind, detail: &st
     });
 }
 
+async fn ensure_worker(
+    asr_worker: &mut Option<crate::asr::AsrWorker>,
+) -> Result<&crate::asr::AsrWorker, Box<dyn std::error::Error + Send + Sync>> {
+    if asr_worker.is_none() {
+        println!("[Skript] Starting ASR worker on demand...");
+        *asr_worker = Some(crate::asr::AsrWorker::start().await?);
+    }
+    Ok(asr_worker.as_ref().expect("ASR worker initialized"))
+}
+
 async fn publish_worker_status(
-    asr_worker: &crate::asr::AsrWorker,
+    asr_worker: &Option<crate::asr::AsrWorker>,
     ui_events: &Sender<UiEvent>,
 ) {
+    let Some(asr_worker) = asr_worker else {
+        let _ = ui_events.send(UiEvent::WorkerStatus {
+            gpu_active: false,
+            model_loaded: false,
+        });
+        return;
+    };
+
     match asr_worker.status().await {
         Ok(status) => {
             let _ = ui_events.send(UiEvent::WorkerStatus {
@@ -668,7 +686,7 @@ pub async fn run_with_commands(
         }
     });
 
-    let asr_worker = crate::asr::AsrWorker::start().await?;
+    let mut asr_worker: Option<crate::asr::AsrWorker> = None;
     publish_worker_status(&asr_worker, &ui_events).await;
     send_status(&ui_events, RuntimeStatusKind::Idle, "Ready to record");
 
@@ -788,16 +806,23 @@ pub async fn run_with_commands(
                             "[Skript] Applying GPU acceleration: {}.",
                             if enabled { "enabled" } else { "disabled" }
                         );
-                        match asr_worker.restart().await {
-                            Ok(status) => {
-                                let _ = ui_events.send(UiEvent::WorkerStatus {
-                                    gpu_active: status.gpu_active,
-                                    model_loaded: status.model_loaded,
-                                });
+                        if let Some(worker) = asr_worker.as_ref() {
+                            match worker.restart().await {
+                                Ok(status) => {
+                                    let _ = ui_events.send(UiEvent::WorkerStatus {
+                                        gpu_active: status.gpu_active,
+                                        model_loaded: status.model_loaded,
+                                    });
+                                }
+                                Err(error) => {
+                                    eprintln!("[Skript] Could not restart ASR worker: {error}");
+                                }
                             }
-                            Err(error) => {
-                                eprintln!("[Skript] Could not restart ASR worker: {error}");
-                            }
+                        } else {
+                            let _ = ui_events.send(UiEvent::WorkerStatus {
+                                gpu_active: false,
+                                model_loaded: false,
+                            });
                         }
                         last_activity = Instant::now();
                     }
@@ -1039,10 +1064,11 @@ pub async fn run_with_commands(
                                     "[Skript] Sending audio to ASR worker..."
                                 );
 
-                                match asr_worker
-                                    .transcribe(&processed, "hinglish")
-                                    .await
-                                {
+                                let transcription = match ensure_worker(&mut asr_worker).await {
+                                    Ok(worker) => worker.transcribe(&processed, "hinglish").await,
+                                    Err(error) => Err(error),
+                                };
+                                match transcription {
                                     Ok(text) => {
                                         println!(
                                             "[Skript] TRANSCRIPTION: {text}"
@@ -1054,7 +1080,11 @@ pub async fn run_with_commands(
                                                 RuntimeStatusKind::Processing,
                                                 "Formatting transcript...",
                                             );
-                                            match asr_worker.format_text(&text).await {
+                                            let formatted = match asr_worker.as_ref() {
+                                                Some(worker) => worker.format_text(&text).await,
+                                                None => Err("ASR worker unavailable".into()),
+                                            };
+                                            match formatted {
                                                 Ok(formatted) if !formatted.trim().is_empty() => {
                                                     println!(
                                                         "[Skript] Local formatting completed."
@@ -1184,7 +1214,9 @@ pub async fn run_with_commands(
 
             _ = worker_idle_tick.tick() => {
                 if !is_recording && last_activity.elapsed() >= idle_timeout {
-                    asr_worker.stop_for_idle().await;
+                    if let Some(worker) = asr_worker.as_ref() {
+                        worker.stop_for_idle().await;
+                    }
                     last_activity = Instant::now();
                 }
             }
@@ -1210,7 +1242,9 @@ pub async fn run_with_commands(
 
     overlay.send("STOP").await;
 
-    asr_worker.shutdown().await;
+    if let Some(worker) = asr_worker.take() {
+        worker.shutdown().await;
+    }
 
     println!("[Skript] Shutdown complete.");
 

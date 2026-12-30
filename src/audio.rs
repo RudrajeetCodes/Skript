@@ -329,19 +329,31 @@ fn capture_samples(
     level: &AtomicU32,
     data: impl IntoIterator<Item = f32>,
 ) {
-    let converted: Vec<f32> = data.into_iter().collect();
+    let mut data = data.into_iter();
+    let (lower, _) = data.size_hint();
+    let mut sum_squares = 0.0f32;
+    let mut count = 0usize;
 
-    if converted.is_empty() {
-        return;
+    match buffer.lock() {
+        Ok(mut samples) => {
+            samples.reserve(lower);
+            for sample in data.by_ref() {
+                sum_squares += sample * sample;
+                samples.push(sample);
+                count += 1;
+            }
+        }
+        Err(_) => {
+            for sample in data {
+                sum_squares += sample * sample;
+                count += 1;
+            }
+        }
     }
 
-    let sum_squares: f32 = converted.iter().map(|sample| sample * sample).sum();
-    let rms = (sum_squares / converted.len() as f32).sqrt();
-
-    level.store(rms.to_bits(), Ordering::Relaxed);
-
-    if let Ok(mut samples) = buffer.lock() {
-        samples.extend(converted);
+    if count > 0 {
+        let rms = (sum_squares / count as f32).sqrt();
+        level.store(rms.to_bits(), Ordering::Relaxed);
     }
 }
 
