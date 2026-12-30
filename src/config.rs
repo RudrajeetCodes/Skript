@@ -11,6 +11,13 @@ const DEFAULT_MICROPHONE: &str = "Default Microphone";
 const DEFAULT_KEYBIND: &str = "<Control><Shift>l";
 
 fn config_path() -> PathBuf {
+    #[cfg(windows)]
+    let base_dir = env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("AppData").join("Roaming")))
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    #[cfg(not(windows))]
     let base_dir = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))

@@ -4,6 +4,8 @@ pub mod audio;
 pub mod audio_processor;
 pub mod config;
 pub mod hotkey;
+#[cfg(target_os = "windows")]
+pub mod hotkey_windows;
 pub mod injector;
 pub mod instance_lock;
 pub mod speech;

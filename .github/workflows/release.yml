@@ -74,3 +74,36 @@ jobs:
               --title "Skript ${tag}" \
               --notes "${notes}"
           fi
+
+  windows-x86_64:
+    needs: linux-x86_64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Windows release binary
+        run: cargo build --release --locked
+      - name: Package Windows release archive
+        shell: pwsh
+        run: |
+          $stage = "dist/stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/skript.exe" "$stage/skript.exe"
+          Copy-Item -Recurse "worker" "$stage/worker"
+          Copy-Item -Recurse "assets" "$stage/assets"
+          New-Item -ItemType Directory -Force -Path "$stage/models/hinglish/ct2/int8" | Out-Null
+          Copy-Item -Recurse "models/hinglish/ct2/int8/*" "$stage/models/hinglish/ct2/int8/"
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/skript-windows-x86_64.zip" -Force
+          $hash = (Get-FileHash "dist/skript-windows-x86_64.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  skript-windows-x86_64.zip" | Out-File -Encoding ascii "dist/skript-windows-x86_64.zip.sha256"
+      - name: Upload Windows release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version="$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)"
+          tag="v${version}"
+          gh release upload "${tag}" \
+            dist/skript-windows-x86_64.zip \
+            dist/skript-windows-x86_64.zip.sha256 \
+            --clobber

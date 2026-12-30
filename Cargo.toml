@@ -17,7 +17,6 @@ path = "src/main.rs"
 
 [dependencies]
 slint = "1.19"
-ashpd = "0.12.3"
 tokio = { version = "1", features = ["full"] }
 futures-util = "0.3"
 cpal = "0.15"
@@ -25,6 +24,17 @@ hound = "3.5.1"
 rubato = "0.16"
 serde_json = "1.0.157"
 fs2 = "0.4.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = "0.12.3"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+] }
 
 [build-dependencies]
 slint-build = "1.19"

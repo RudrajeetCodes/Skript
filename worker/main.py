@@ -24,7 +24,12 @@ from text_formatter import (
 
 
 # Configuration
-SOCKET_PATH = Path(os.environ["XDG_RUNTIME_DIR"]) / "skript-asr.sock"
+ASR_TCP_ADDR = os.environ.get("SKRIPT_ASR_TCP", "").strip()
+SOCKET_PATH = (
+    None
+    if ASR_TCP_ADDR
+    else Path(os.environ["XDG_RUNTIME_DIR"]) / "skript-asr.sock"
+)
 
 MODEL_DIRECTORY = (
     Path(__file__).resolve().parent.parent
@@ -354,11 +359,20 @@ class ASRHandler(socketserver.StreamRequestHandler):
         self.wfile.flush()
 
 
-class ASRServer(socketserver.ThreadingUnixStreamServer):
-    daemon_threads = True
+if ASR_TCP_ADDR:
+    class ASRServer(socketserver.ThreadingTCPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+else:
+    class ASRServer(socketserver.ThreadingUnixStreamServer):
+        daemon_threads = True
 
 
-def main():
+def _create_server():
+    if ASR_TCP_ADDR:
+        host, port_str = ASR_TCP_ADDR.rsplit(":", 1)
+        return ASRServer((host, int(port_str)), ASRHandler), ASR_TCP_ADDR
+
     SOCKET_PATH.parent.mkdir(
         parents=True,
         exist_ok=True,
@@ -367,11 +381,16 @@ def main():
     if SOCKET_PATH.exists():
         SOCKET_PATH.unlink()
 
-    with ASRServer(str(SOCKET_PATH), ASRHandler) as server:
-        os.chmod(SOCKET_PATH, 0o600)
+    server = ASRServer(str(SOCKET_PATH), ASRHandler)
+    os.chmod(SOCKET_PATH, 0o600)
+    return server, str(SOCKET_PATH)
 
+
+def main():
+    server, listen_target = _create_server()
+    with server:
         print(
-            f"[ASR] Worker listening on {SOCKET_PATH}",
+            f"[ASR] Worker listening on {listen_target}",
             flush=True,
         )
 
@@ -422,6 +441,7 @@ def main():
             print("[ASR] Cleaning up...", flush=True)
 
             server.server_close()
+            if SOCKET_PATH is not None:
             SOCKET_PATH.unlink(missing_ok=True)
 
             print("[ASR] Shutdown complete.", flush=True)

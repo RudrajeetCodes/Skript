@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        echo "Windows detected. Please run the PowerShell installer instead:"
+        echo "  irm https://raw.githubusercontent.com/RudrajeetCodes/Skript/main/install.ps1 | iex"
+        exit 1
+        ;;
+esac
+
 APP="skript-overlay@local"
 APP_ID="io.github.rudrajeetcodes.skript"
 PKG="skript-linux-x86_64"

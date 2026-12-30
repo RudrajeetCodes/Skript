@@ -7,9 +7,13 @@ use std::{
     time::Duration,
 };
 
+#[cfg(unix)]
+use tokio::net::UnixStream as WorkerStream;
+#[cfg(windows)]
+use tokio::net::TcpStream as WorkerStream;
+
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::UnixStream,
     process::{Child, Command},
     sync::Mutex,
     time::{sleep, timeout},
@@ -95,6 +99,9 @@ fn resolve_python(data_dir: &Path) -> WorkerResult<PathBuf> {
     }
 
     // 2. Installed isolated environment.
+    #[cfg(windows)]
+    let installed_python = data_dir.join("venv/Scripts/python.exe");
+    #[cfg(not(windows))]
     let installed_python = data_dir.join("venv/bin/python");
 
     if installed_python.is_file() {
@@ -102,6 +109,9 @@ fn resolve_python(data_dir: &Path) -> WorkerResult<PathBuf> {
     }
 
     // 3. Project-local development environment.
+    #[cfg(windows)]
+    let development_python = data_dir.join(".venv/Scripts/python.exe");
+    #[cfg(not(windows))]
     let development_python = data_dir.join(".venv/bin/python");
 
     if development_python.is_file() {
@@ -122,14 +132,37 @@ fn resolve_python(data_dir: &Path) -> WorkerResult<PathBuf> {
     }
 
     // 5. System Python fallback.
-    Ok(PathBuf::from("python3"))
+    #[cfg(windows)]
+    return Ok(PathBuf::from("python"));
+    #[cfg(not(windows))]
+    return Ok(PathBuf::from("python3"));
+}
+
+#[cfg(windows)]
+const WINDOWS_ASR_ADDR: &str = "127.0.0.1:47892";
+
+async fn connect_worker(socket_path: &Path) -> std::io::Result<WorkerStream> {
+    #[cfg(unix)]
+    {
+        WorkerStream::connect(socket_path).await
+    }
+    #[cfg(windows)]
+    {
+        let _ = socket_path;
+        WorkerStream::connect(WINDOWS_ASR_ADDR).await
+    }
 }
 
 impl AsrWorker {
     pub async fn start() -> WorkerResult<Self> {
-        let runtime_dir = env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
-
-        let socket_path = PathBuf::from(runtime_dir).join("skript-asr.sock");
+        #[cfg(unix)]
+        let socket_path = {
+            let runtime_dir =
+                env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
+            PathBuf::from(runtime_dir).join("skript-asr.sock")
+        };
+        #[cfg(windows)]
+        let socket_path = PathBuf::from(WINDOWS_ASR_ADDR);
 
         let data_dir = resolve_data_dir()?;
         let worker_script = data_dir.join("worker/main.py");
@@ -157,15 +190,19 @@ impl AsrWorker {
         data_dir: &Path,
         python_path: &Path,
     ) -> WorkerResult<Child> {
+        #[cfg(unix)]
         if socket_path.exists() {
             std::fs::remove_file(socket_path)?;
         }
 
         println!("[Skript] Starting Python ASR worker...");
 
-        let mut child = Command::new(python_path)
-            .arg(worker_script)
-            .current_dir(data_dir)
+        let mut cmd = Command::new(python_path);
+        cmd.arg(worker_script)
+            .current_dir(data_dir);
+        #[cfg(windows)]
+        cmd.env("SKRIPT_ASR_TCP", WINDOWS_ASR_ADDR);
+        let mut child = cmd
             .env(
                 "SKRIPT_FORMATTER_ENABLED",
                 if crate::config::load_processing() {
@@ -193,7 +230,7 @@ impl AsrWorker {
                 return Err(format!("ASR worker exited unexpectedly: {status}").into());
             }
 
-            if let Ok(stream) = UnixStream::connect(socket_path).await {
+            if let Ok(stream) = connect_worker(socket_path).await {
                 drop(stream);
 
                 println!("[Skript] Python ASR worker ready.");
@@ -267,7 +304,7 @@ impl AsrWorker {
 
     async fn send_status_request(&self) -> WorkerResult<WorkerStatus> {
         timeout(STATUS_TIMEOUT, async {
-            let mut stream = UnixStream::connect(&self.socket_path).await?;
+            let mut stream = connect_worker(&self.socket_path).await?;
             let request = json!({ "type": "STATUS" });
             let mut header = serde_json::to_vec(&request)?;
             header.push(b'\n');
@@ -337,7 +374,7 @@ impl AsrWorker {
 
     async fn send_transcription(&self, audio: &ProcessedAudio, mode: &str) -> WorkerResult<String> {
         timeout(REQUEST_TIMEOUT, async {
-            let mut stream = UnixStream::connect(&self.socket_path).await?;
+            let mut stream = connect_worker(&self.socket_path).await?;
 
             let mut payload = Vec::with_capacity(audio.samples.len() * 4);
 
@@ -443,7 +480,7 @@ impl AsrWorker {
 
     async fn send_format_request(&self, text: &str) -> WorkerResult<String> {
         timeout(FORMAT_TIMEOUT, async {
-            let mut stream = UnixStream::connect(&self.socket_path).await?;
+            let mut stream = connect_worker(&self.socket_path).await?;
             let request = json!({
                 "type": "FORMAT_TEXT",
                 "text": text,
