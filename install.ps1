@@ -90,18 +90,16 @@ $VenvDir = Join-Path $InstallDir "venv"
 if (-not (Test-Path $VenvDir)) {
     & $PythonExe -m venv $VenvDir
 }
-$Pip = Join-Path $VenvDir "Scripts\pip.exe"
-if (-not (Test-Path $Pip)) {
-    throw "Python virtual environment setup failed: $Pip was not created."
+$VenvPython = Join-Path $VenvDir "Scripts\python.exe"
+if (-not (Test-Path $VenvPython)) {
+    throw "Python virtual environment setup failed: $VenvPython was not created."
 }
 $Req = Join-Path $InstallDir "worker\requirements-windows.txt"
 if (-not (Test-Path $Req)) {
     $Req = Join-Path $InstallDir "worker\requirements.txt"
 }
 if (Test-Path $Req) {
-    & $Pip install --upgrade pip
-    if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed." }
-    & $Pip install -r $Req
+    & $VenvPython -m pip install --disable-pip-version-check -r $Req
     if ($LASTEXITCODE -ne 0) { throw "Python dependency installation failed." }
 }
 
