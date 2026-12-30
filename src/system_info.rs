@@ -87,13 +87,24 @@ fn format_gib(kib: u64) -> String {
     format!("{:.1} GiB", kib as f64 / 1_048_576.0)
 }
 
+fn hide_console_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 fn read_nvidia_gpu() -> (String, String) {
-    let output = Command::new("nvidia-smi")
-        .args([
-            "--query-gpu=name,memory.total",
-            "--format=csv,noheader",
-        ])
-        .output();
+    let mut command = Command::new("nvidia-smi");
+    command.args([
+        "--query-gpu=name,memory.total",
+        "--format=csv,noheader",
+    ]);
+    hide_console_window(&mut command);
+    let output = command.output();
 
     let Ok(output) = output else {
         return ("NVIDIA GPU unavailable".into(), "Unknown".into());

@@ -14,8 +14,7 @@ export component Overlay inherits Window {
     in property <float> elapsed: 0.0;
     in property <bool> success: true;
     in property <bool> dark-mode: false;
-
-    property <float> t: 0;
+    in property <float> t: 0.0;
     property <color> surface: dark-mode ? #141b34 : #faf9ff;
     property <color> pill-border: dark-mode ? #2f3a70 : #d6d9f3;
     property <color> result-text: dark-mode ? #f1f4ff : #26305b;
@@ -57,12 +56,6 @@ export component Overlay inherits Window {
     property <float> icon-opacity: phase == 5 && elapsed >= 420
         ? easeInOutCubic((elapsed - 420) / 250) * ball-opacity
         : phase == 6 ? ball-opacity : 0;
-
-    Timer {
-        interval: 16ms;
-        running: root.phase != 0;
-        triggered => { root.t = Math.mod(root.t + 0.016, 1000); }
-    }
 
     pill := Rectangle {
         x: (156px - self.width) / 2;

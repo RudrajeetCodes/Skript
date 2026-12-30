@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::thread;
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

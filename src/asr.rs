@@ -201,7 +201,10 @@ impl AsrWorker {
         cmd.arg(worker_script)
             .current_dir(data_dir);
         #[cfg(windows)]
-        cmd.env("SKRIPT_ASR_TCP", WINDOWS_ASR_ADDR);
+        {
+            cmd.env("SKRIPT_ASR_TCP", WINDOWS_ASR_ADDR);
+            cmd.creation_flags(0x08000000);
+        }
         let mut child = cmd
             .env(
                 "SKRIPT_FORMATTER_ENABLED",
@@ -220,8 +223,16 @@ impl AsrWorker {
                 },
             )
             .stdin(Stdio::null())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
+            .stdout(if cfg!(all(windows, not(debug_assertions))) {
+                Stdio::null()
+            } else {
+                Stdio::inherit()
+            })
+            .stderr(if cfg!(all(windows, not(debug_assertions))) {
+                Stdio::null()
+            } else {
+                Stdio::inherit()
+            })
             .kill_on_drop(true)
             .spawn()?;
 

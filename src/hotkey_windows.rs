@@ -1,13 +1,20 @@
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::UnboundedReceiver;
+use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
     VK_RSHIFT, VK_RWIN, VK_SPACE,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, DispatchMessageW, GetMessageW, PeekMessageW, SetWindowsHookExW,
+    TranslateMessage, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, MSG, PM_REMOVE, WH_KEYBOARD_LL,
+    WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 use crate::asr::AsrWorker;
@@ -25,6 +32,126 @@ pub enum BackendCommand {
     SetGpuEnabled(bool),
     OpenUpdate,
     SkipUpdate(String),
+}
+
+static HOTKEY_SPEC: AtomicU32 = AtomicU32::new(0);
+static HOTKEY_SUPPRESSED: AtomicBool = AtomicBool::new(false);
+
+fn pack_shortcut(shortcut: &ParsedShortcut) -> u32 {
+    let mut spec = (shortcut.vk as u32) & 0xFF;
+    if shortcut.ctrl {
+        spec |= 1 << 8;
+    }
+    if shortcut.shift {
+        spec |= 1 << 9;
+    }
+    if shortcut.alt {
+        spec |= 1 << 10;
+    }
+    if shortcut.win {
+        spec |= 1 << 11;
+    }
+    spec
+}
+
+fn required_modifiers_down(spec: u32) -> bool {
+    if spec & (1 << 8) != 0 && !is_any_down(&[VK_LCONTROL as i32, VK_RCONTROL as i32]) {
+        return false;
+    }
+    if spec & (1 << 9) != 0 && !is_any_down(&[VK_LSHIFT as i32, VK_RSHIFT as i32]) {
+        return false;
+    }
+    if spec & (1 << 10) != 0 && !is_any_down(&[VK_LMENU as i32, VK_RMENU as i32]) {
+        return false;
+    }
+    if spec & (1 << 11) != 0 && !is_any_down(&[VK_LWIN as i32, VK_RWIN as i32]) {
+        return false;
+    }
+    true
+}
+
+unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        let info = &*(lparam as *const KBDLLHOOKSTRUCT);
+        let spec = HOTKEY_SPEC.load(Ordering::Relaxed);
+        let target = (spec & 0xFF) as i32;
+        let message = wparam as u32;
+
+        if target != 0 && info.vkCode as i32 == target {
+            let is_down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+            let is_up = message == WM_KEYUP || message == WM_SYSKEYUP;
+
+            if is_down
+                && (HOTKEY_SUPPRESSED.load(Ordering::Relaxed) || required_modifiers_down(spec))
+            {
+                HOTKEY_SUPPRESSED.store(true, Ordering::Relaxed);
+                return 1;
+            }
+            if is_up && HOTKEY_SUPPRESSED.swap(false, Ordering::Relaxed) {
+                return 1;
+            }
+        }
+    }
+
+    CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+}
+
+struct KeyboardHookGuard {
+    stop: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for KeyboardHookGuard {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn spawn_keyboard_hook() -> KeyboardHookGuard {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_for_thread = stop.clone();
+
+    let handle = std::thread::Builder::new()
+        .name("skript-keyboard-hook".into())
+        .spawn(move || unsafe {
+            let module = GetModuleHandleW(std::ptr::null());
+            let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), module, 0);
+            if hook.is_null() {
+                eprintln!(
+                    "[Skript] Could not install keyboard hook: {}",
+                    std::io::Error::last_os_error()
+                );
+                return;
+            }
+
+            let mut message: MSG = std::mem::zeroed();
+            while !stop_for_thread.load(Ordering::Relaxed) {
+                while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+
+            UnhookWindowsHookEx(hook);
+        });
+
+    match handle {
+        Ok(handle) => KeyboardHookGuard {
+            stop,
+            handle: Some(handle),
+        },
+        Err(error) => {
+            eprintln!("[Skript] Could not start keyboard hook thread: {error}");
+            KeyboardHookGuard {
+                stop,
+                handle: None,
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +317,9 @@ pub async fn run_with_commands(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut asr_worker: Option<AsrWorker> = None;
     let mut shortcut = parse_shortcut(&crate::config::load_keybind());
+    HOTKEY_SPEC.store(pack_shortcut(&shortcut), Ordering::Relaxed);
+    HOTKEY_SUPPRESSED.store(false, Ordering::Relaxed);
+    let _keyboard_hook = spawn_keyboard_hook();
     let mut is_recording = false;
     let mut was_pressed = false;
     let mut recorder: Option<AudioRecorder> = None;
@@ -199,7 +329,7 @@ pub async fn run_with_commands(
     println!("[Skript] Windows hotkey listener active.");
     send_status(&ui_events, RuntimeStatusKind::Idle, "Ready to record");
 
-    let mut poll = tokio::time::interval(Duration::from_millis(25));
+    let mut poll = tokio::time::interval(Duration::from_millis(16));
 
     loop {
         tokio::select! {
@@ -208,6 +338,8 @@ pub async fn run_with_commands(
                     BackendCommand::Quit => break,
                     BackendCommand::SetKeybind(kb) => {
                         shortcut = parse_shortcut(&kb);
+                        HOTKEY_SPEC.store(pack_shortcut(&shortcut), Ordering::Relaxed);
+                        HOTKEY_SUPPRESSED.store(false, Ordering::Relaxed);
                         let _ = ui_events.send(UiEvent::KeybindChanged(kb));
                     }
                     BackendCommand::SetGpuEnabled(_) => {
@@ -216,8 +348,10 @@ pub async fn run_with_commands(
                         }
                     }
                     BackendCommand::OpenUpdate => {
+                        use std::os::windows::process::CommandExt;
                         let _ = std::process::Command::new("cmd")
                             .args(["/C", "start", "", "https://github.com/RudrajeetCodes/Skript/releases/latest"])
+                            .creation_flags(0x08000000)
                             .spawn();
                     }
                     BackendCommand::SkipUpdate(v) => {
@@ -326,6 +460,9 @@ pub async fn run_with_commands(
         }
     }
 
+    HOTKEY_SPEC.store(0, Ordering::Relaxed);
+    HOTKEY_SUPPRESSED.store(false, Ordering::Relaxed);
+
     if let Some(worker) = asr_worker.take() {
         let _ = worker.shutdown().await;
     }
@@ -361,5 +498,14 @@ mod tests {
         let shortcut = parse_shortcut("<Control>q");
         assert!(shortcut.ctrl);
         assert_eq!(shortcut.vk, 'Q' as i32);
+    }
+
+    #[test]
+    fn packs_shortcut_for_keyboard_hook() {
+        let shortcut = parse_shortcut("<Control><Shift>v");
+        assert_eq!(
+            pack_shortcut(&shortcut),
+            ('V' as u32) | (1 << 8) | (1 << 9)
+        );
     }
 }
