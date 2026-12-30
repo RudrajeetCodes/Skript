@@ -312,6 +312,7 @@ pub enum UiEvent {
         gpu_active: bool,
         model_loaded: bool,
     },
+    RecordingLevel(f32),
 }
 
 struct OverlayClient {

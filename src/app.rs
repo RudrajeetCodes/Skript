@@ -55,12 +55,44 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.run()
 }
 
+#[cfg(windows)]
+fn show_windows_overlay(overlay: &Overlay) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetSystemMetrics, SetForegroundWindow, SM_CXSCREEN, SM_CYSCREEN,
+    };
+
+    let previous = unsafe { GetForegroundWindow() };
+    let scale = overlay.window().scale_factor().max(0.5);
+    let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) } as f32;
+    let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) } as f32;
+    let x = ((screen_width - 180.0 * scale) / 2.0).max(0.0) as i32;
+    let y = (screen_height * 0.10).max(24.0 * scale) as i32;
+
+    overlay
+        .window()
+        .set_position(slint::PhysicalPosition::new(x, y));
+    let _ = overlay.window().show();
+
+    if !previous.is_null() && unsafe { GetForegroundWindow() } != previous {
+        unsafe {
+            SetForegroundWindow(previous);
+        }
+    }
+}
+
 pub fn run_settings(
     commands: UnboundedSender<BackendCommand>,
     ui_events: Receiver<UiEvent>,
 ) -> Result<(), slint::PlatformError> {
     let ui = SettingsWindow::new()?;
     let _ = slint::set_xdg_app_id("io.github.rudrajeetcodes.skript");
+
+    #[cfg(windows)]
+    let overlay = Overlay::new()?;
+    #[cfg(windows)]
+    let _ = overlay.window().hide();
+    #[cfg(windows)]
+    let weak_overlay = overlay.as_weak();
 
     // Collect system information.
     let system_info = crate::system_info::collect();
@@ -271,7 +303,7 @@ pub fn run_settings(
     let weak = ui.as_weak();
     let timer = Timer::default();
 
-    timer.start(TimerMode::Repeated, Duration::from_millis(200), move || {
+    timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         while let Ok(event) = ui_events.try_recv() {
             match event {
                 UiEvent::ShowSettings => {
@@ -296,6 +328,32 @@ pub fn run_settings(
                         ui.set_status_label(SharedString::from(kind.label()));
                         ui.set_status_detail(SharedString::from(detail));
                     }
+                    #[cfg(windows)]
+                    if let Some(overlay) = weak_overlay.upgrade() {
+                        match kind {
+                            crate::hotkey::RuntimeStatusKind::Recording => {
+                                overlay.set_processing(false);
+                                overlay.set_level(0.5);
+                                show_windows_overlay(&overlay);
+                            }
+                            crate::hotkey::RuntimeStatusKind::Processing => {
+                                overlay.set_processing(true);
+                                show_windows_overlay(&overlay);
+                            }
+                            crate::hotkey::RuntimeStatusKind::Idle
+                            | crate::hotkey::RuntimeStatusKind::Error => {
+                                let _ = overlay.window().hide();
+                            }
+                        }
+                    }
+                }
+                UiEvent::RecordingLevel(level) => {
+                    #[cfg(windows)]
+                    if let Some(overlay) = weak_overlay.upgrade() {
+                        overlay.set_level(level);
+                    }
+                    #[cfg(not(windows))]
+                    let _ = level;
                 }
                 UiEvent::WorkerStatus {
                     gpu_active,

@@ -3,7 +3,8 @@ $ErrorActionPreference = "Stop"
 $Repo = "RudrajeetCodes/Skript"
 $InstallDir = Join-Path $env:LOCALAPPDATA "Skript"
 $ArchiveName = "skript-windows-x86_64.zip"
-$ModelName = "skript-format-model.gguf"
+$ModelAsset = "skript-format-model.gguf"
+$ModelName = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
 
 function Find-Python {
     $probes = @(
@@ -52,7 +53,7 @@ Write-Host "Using Python: $PythonExe"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 $ReleaseUrl = "https://github.com/$Repo/releases/latest/download/$ArchiveName"
-$ModelUrl = "https://github.com/$Repo/releases/latest/download/$ModelName"
+$ModelUrl = "https://github.com/$Repo/releases/latest/download/$ModelAsset"
 $ArchivePath = Join-Path $env:TEMP $ArchiveName
 
 Write-Host "Downloading $ArchiveName..."
@@ -63,11 +64,17 @@ Expand-Archive -Path $ArchivePath -DestinationPath $InstallDir -Force
 Remove-Item $ArchivePath -Force
 
 $ModelsDir = Join-Path $InstallDir "models"
-New-Item -ItemType Directory -Force -Path $ModelsDir | Out-Null
-$ModelPath = Join-Path $ModelsDir $ModelName
+$FormatterDir = Join-Path $ModelsDir "formatter"
+New-Item -ItemType Directory -Force -Path $FormatterDir | Out-Null
+$ModelPath = Join-Path $FormatterDir $ModelName
+$LegacyModelPath = Join-Path $ModelsDir $ModelAsset
 if (-not (Test-Path $ModelPath)) {
-    Write-Host "Downloading $ModelName (1.1 GB)..."
-    Invoke-WebRequest -Uri $ModelUrl -OutFile $ModelPath
+    if (Test-Path $LegacyModelPath) {
+        Move-Item -Path $LegacyModelPath -Destination $ModelPath -Force
+    } else {
+        Write-Host "Downloading $ModelAsset (1.1 GB)..."
+        Invoke-WebRequest -Uri $ModelUrl -OutFile $ModelPath
+    }
 }
 
 Write-Host "Setting up Python virtual environment..."
@@ -82,7 +89,9 @@ if (-not (Test-Path $Pip)) {
 $Req = Join-Path $InstallDir "worker\requirements.txt"
 if (Test-Path $Req) {
     & $Pip install --upgrade pip
+    if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed." }
     & $Pip install -r $Req
+    if ($LASTEXITCODE -ne 0) { throw "Python dependency installation failed." }
 }
 
 $ExePath = Join-Path $InstallDir "skript.exe"
