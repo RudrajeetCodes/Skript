@@ -14,3 +14,5 @@ pub mod injector;
 pub mod instance_lock;
 pub mod speech;
 pub mod system_info;
+#[cfg(target_os = "windows")]
+pub mod tray_windows;
