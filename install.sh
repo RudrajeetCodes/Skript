@@ -30,7 +30,9 @@ EXT="${HOME}/.local/share/gnome-shell/extensions/${APP}"
 URL="https://github.com/RudrajeetCodes/Skript/releases/latest/download/${PKG}.tar.gz"
 RELEASE_BASE="https://github.com/RudrajeetCodes/Skript/releases/latest/download"
 FORMATTER_ASSET="skript-format-model.gguf"
-FORMATTER_FILENAME="qwen2.5-1.5b-instruct-q4_k_m.gguf"
+FORMATTER_FILENAME="vesper-quill-0.8b-Q4_K_M.gguf"
+FORMATTER_PREVIOUS_FILENAME="qwen2.5-1.5b-instruct-q4_k_m.gguf"
+FORMATTER_SIZE=534702880
 LLAMA_VERSION="0.3.38"
 LLAMA_WHEEL_NAME="llama_cpp_python-${LLAMA_VERSION}-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
 LLAMA_WHEEL_URL="https://github.com/abetlen/llama-cpp-python/releases/download/v${LLAMA_VERSION}/${LLAMA_WHEEL_NAME}"
@@ -208,7 +210,7 @@ PACKAGE="${TMP}/extract/${PKG}"
 [[ -f "${PACKAGE}/worker/text_formatter.py" ]] || die "Text formatter missing."
 [[ -f "${PACKAGE}/worker/requirements.txt" ]] || die "Python requirements missing."
 [[ -f "${PACKAGE}/worker/requirements-gpu.txt" ]] || die "Optional GPU requirements missing."
-[[ -s "${PACKAGE}/models/formatter/LICENSE" ]] || die "Qwen model license text missing."
+[[ -s "${PACKAGE}/models/formatter/LICENSE" ]] || die "Text formatter Apache-2.0 license text missing."
 [[ -f "${PACKAGE}/gnome-extension/${APP}/extension.js" ]] ||
     die "GNOME extension missing."
 [[ -f "${PACKAGE}/gnome-extension/${APP}/metadata.json" ]] ||
@@ -252,14 +254,14 @@ else
     if [[ -n "${SOURCE:-}" ]]; then
         cp "${RELEASE_BASE}/${FORMATTER_ASSET}" "$FORMATTER_STAGE"
     else
-        log "Downloading the offline text formatter model (about 1.1 GB)..."
+        log "Downloading the offline text formatter model (about 510 MB)..."
         curl -fLsS --retry 5 --retry-all-errors --speed-time 60 --speed-limit 100000 \
             -C - "${RELEASE_BASE}/${FORMATTER_ASSET}" -o "$FORMATTER_STAGE"
     fi
     (cd "$TMP" && sha256sum -c "${FORMATTER_ASSET}.sha256") ||
         die "Text formatter model checksum verification failed."
-    [[ "$(stat -c %s "$FORMATTER_STAGE")" -ge 1000000000 ]] ||
-        die "Downloaded text formatter model is unexpectedly small."
+    [[ "$(stat -c %s "$FORMATTER_STAGE")" -eq "$FORMATTER_SIZE" ]] ||
+        die "Downloaded text formatter model has unexpected size."
 fi
 
 log "Installing system dependencies..."
@@ -537,6 +539,8 @@ fi
 
 
 ACTIVE=0
+rm -f "${ROOT}/models/formatter/${FORMATTER_PREVIOUS_FILENAME}" \
+    "${ROOT}/models/formatter/${FORMATTER_ASSET}"
 log "Installation successful."
 log "Launch with: ${BIN}/skript"
 case ":${PATH}:" in

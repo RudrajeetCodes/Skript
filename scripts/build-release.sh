@@ -21,13 +21,14 @@ MODEL_FILE_SHA256=(
 )
 EXTENSION_DIR="${ROOT_DIR}/packaging/gnome-extension/skript-overlay@local"
 FORMATTER_MODEL_DIR="${ROOT_DIR}/models/formatter"
-FORMATTER_MODEL_FILE="qwen2.5-1.5b-instruct-q4_k_m.gguf"
+FORMATTER_MODEL_FILE="vesper-quill-0.8b-Q4_K_M.gguf"
 FORMATTER_ASSET="skript-format-model.gguf"
-FORMATTER_REPO="Qwen/Qwen2.5-1.5B-Instruct-GGUF"
-FORMATTER_REVISION="91cad51170dc346986eccefdc2dd33a9da36ead9"
+FORMATTER_REPO="rahulsharmavishwakarma/vesper-quill-0.8b-GGUF"
+FORMATTER_REVISION="ceb1029725f444419a157bf41e6920cc790df312"
 FORMATTER_SOURCE="https://huggingface.co/${FORMATTER_REPO}/resolve/${FORMATTER_REVISION}/${FORMATTER_MODEL_FILE}"
 # SHA-256 for this pinned upstream artifact; checked against downloaded bytes.
-FORMATTER_SHA256="6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
+FORMATTER_SHA256="8dd71716a2991f1577784628043383f149cb3c25f775e0c52bc32f9462d41ff2"
+FORMATTER_SIZE=534702880
 
 log() {
     printf '\033[1;32m[Skript Release]\033[0m %s\n' "$*"
@@ -93,7 +94,7 @@ for asset in "${required_ui_assets[@]}"; do
 done
 
 [[ -s "${ROOT_DIR}/licenses/QWEN-APACHE-2.0.txt" ]] ||
-    fail "Pinned Qwen Apache license text missing."
+    fail "Pinned Apache-2.0 formatter license text missing."
 
 [[ -s "${ROOT_DIR}/LICENSE" ]] ||
     fail "Project LICENSE is empty. Resolve project licensing before release."
@@ -126,17 +127,17 @@ mkdir -p "$FORMATTER_MODEL_DIR"
 FORMATTER_LOCAL="${FORMATTER_MODEL_DIR}/${FORMATTER_MODEL_FILE}"
 if [[ ! -s "$FORMATTER_LOCAL" ]] ||
    [[ "$(sha256sum "$FORMATTER_LOCAL" | awk '{print $1}')" != "$FORMATTER_SHA256" ]]; then
-    log "Fetching pinned Qwen2.5 Q4_K_M formatter model (about 1.1 GB)..."
+    log "Fetching pinned Vesper Quill 0.8B Q4_K_M formatter model (about 510 MB)..."
     curl -fL --retry 5 --retry-all-errors --speed-time 60 --speed-limit 100000 \
         -C - "$FORMATTER_SOURCE" -o "${FORMATTER_LOCAL}.download"
-    [[ "$(stat -c %s "${FORMATTER_LOCAL}.download")" == 1117320736 ]] ||
+    [[ "$(stat -c %s "${FORMATTER_LOCAL}.download")" == "$FORMATTER_SIZE" ]] ||
         fail "Formatter model size does not match the pinned upstream artifact."
     [[ "$(sha256sum "${FORMATTER_LOCAL}.download" | awk '{print $1}')" == "$FORMATTER_SHA256" ]] ||
         fail "Formatter model SHA256 does not match the pinned upstream artifact."
     mv "${FORMATTER_LOCAL}.download" "$FORMATTER_LOCAL"
 fi
 
-[[ "$(stat -c %s "$FORMATTER_LOCAL")" == 1117320736 ]] ||
+[[ "$(stat -c %s "$FORMATTER_LOCAL")" == "$FORMATTER_SIZE" ]] ||
     fail "Formatter model is incomplete."
 [[ "$(sha256sum "$FORMATTER_LOCAL" | awk '{print $1}')" == "$FORMATTER_SHA256" ]] ||
     fail "Formatter model SHA256 verification failed."
@@ -247,7 +248,7 @@ done
 [[ -f "${PACKAGE_DIR}/MODEL-LICENSE.md" ]] ||
     fail "Packaged model license missing."
 [[ -s "${PACKAGE_DIR}/models/formatter/LICENSE" ]] ||
-    fail "Packaged Qwen license text missing."
+    fail "Packaged formatter license text missing."
 
 [[ -f "${PACKAGE_DIR}/gnome-extension/skript-overlay@local/extension.js" ]] ||
     fail "Packaged GNOME extension missing."
@@ -309,7 +310,7 @@ grep -Fq "${PACKAGE_NAME}/MODEL-LICENSE.md" "$ARCHIVE_LIST" ||
     fail "Archive is missing the model license."
 
 grep -Fq "${PACKAGE_NAME}/models/formatter/LICENSE" "$ARCHIVE_LIST" ||
-    fail "Archive is missing the Qwen model's Apache license text."
+    fail "Archive is missing the formatter model's Apache license text."
 
 grep -Fq "${PACKAGE_NAME}/gnome-extension/skript-overlay@local/extension.js" "$ARCHIVE_LIST" ||
     fail "Archive is missing the GNOME extension."

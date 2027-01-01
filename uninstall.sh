@@ -48,6 +48,7 @@ allowed_target() {
         "${ROOT}/models/hinglish/ct2/int8/preprocessor_config.json" )
             return 0
             ;;
+        "${ROOT}/models/formatter/vesper-quill-0.8b-Q4_K_M.gguf" | \
         "${ROOT}/models/formatter/qwen2.5-1.5b-instruct-q4_k_m.gguf" )
             return 0
             ;;

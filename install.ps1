@@ -4,7 +4,9 @@ $Repo = "RudrajeetCodes/Skript"
 $InstallDir = Join-Path $env:LOCALAPPDATA "Skript"
 $ArchiveName = "skript-windows-x86_64.zip"
 $ModelAsset = "skript-format-model.gguf"
-$ModelName = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+$ModelName = "vesper-quill-0.8b-Q4_K_M.gguf"
+$ModelSize = 534702880
+$PreviousModelName = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
 
 function Find-Python {
     $probes = @(
@@ -138,16 +140,27 @@ $ModelsDir = Join-Path $InstallDir "models"
 $FormatterDir = Join-Path $ModelsDir "formatter"
 New-Item -ItemType Directory -Force -Path $FormatterDir | Out-Null
 $ModelPath = Join-Path $FormatterDir $ModelName
+$PreviousModelPath = Join-Path $FormatterDir $PreviousModelName
 $LegacyModelPath = Join-Path $ModelsDir $ModelAsset
-if (-not (Test-Path $ModelPath)) {
-    if (Test-Path $LegacyModelPath) {
+$ModelValid = (Test-Path $ModelPath) -and ((Get-Item $ModelPath).Length -eq $ModelSize)
+if (-not $ModelValid) {
+    if ((Test-Path $LegacyModelPath) -and ((Get-Item $LegacyModelPath).Length -eq $ModelSize)) {
         Move-Item -Path $LegacyModelPath -Destination $ModelPath -Force
     } else {
-        Write-Host "Downloading $ModelAsset (1.1 GB)..."
-        Invoke-WebRequest -Uri $ModelUrl -OutFile $ModelPath
+        $ModelDownload = "$ModelPath.download"
+        Remove-Item $ModelDownload -Force -ErrorAction SilentlyContinue
+        Write-Host "Downloading $ModelAsset (510 MB)..."
+        try {
+            Invoke-WebRequest -Uri $ModelUrl -OutFile $ModelDownload
+            if ((Get-Item $ModelDownload).Length -ne $ModelSize) {
+                throw "Downloaded formatter model has unexpected size $((Get-Item $ModelDownload).Length); expected $ModelSize."
+            }
+            Move-Item -Path $ModelDownload -Destination $ModelPath -Force
+        } finally {
+            Remove-Item $ModelDownload -Force -ErrorAction SilentlyContinue
+        }
     }
 }
-
 Write-Host "Setting up Python virtual environment..."
 $VenvDir = Join-Path $InstallDir "venv"
 if (-not (Test-Path $VenvDir)) {
@@ -199,6 +212,9 @@ Set-ItemProperty -Path $UninstallKey -Name "UninstallString" -Value "powershell.
 Set-ItemProperty -Path $UninstallKey -Name "NoModify" -Value 1 -Type DWord
 Set-ItemProperty -Path $UninstallKey -Name "NoRepair" -Value 1 -Type DWord
 Set-ItemProperty -Path $UninstallKey -Name "InstallDate" -Value (Get-Date -Format "yyyyMMdd")
+
+Remove-Item $LegacyModelPath -Force -ErrorAction SilentlyContinue
+Remove-Item $PreviousModelPath -Force -ErrorAction SilentlyContinue
 
 Write-Host "Skript installed to $InstallDir!" -ForegroundColor Green
 Write-Host "Open Skript from the Start Menu, Desktop shortcut, or $ExePath."

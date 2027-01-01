@@ -32,19 +32,23 @@ package containing these model files.
 
 ## Local text formatter
 
-Model: Qwen2.5-1.5B-Instruct-GGUF, Q4_K_M quantization
-Source: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF
-Pinned revision: 91cad51170dc346986eccefdc2dd33a9da36ead9
-Artifact: `qwen2.5-1.5b-instruct-q4_k_m.gguf` (1,117,320,736 bytes)
-SHA256: `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`
+Model: Vesper Quill 0.8B (GGUF), Q4_K_M quantization
+Source: https://huggingface.co/rahulsharmavishwakarma/vesper-quill-0.8b-GGUF
+Base model: Qwen/Qwen3.5-0.8B
+Model card: https://huggingface.co/rahulsharmavishwakarma/vesper-quill-0.8b
+Pinned revision: ceb1029725f444419a157bf41e6920cc790df312
+Artifact: `vesper-quill-0.8b-Q4_K_M.gguf` (534,702,880 bytes)
+SHA256: `8dd71716a2991f1577784628043383f149cb3c25f775e0c52bc32f9462d41ff2`
 
-The upstream model repository declares Apache-2.0. The upstream license is
-available at https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/LICENSE.
-The release pipeline pins this repository revision and verifies the downloaded
-GGUF SHA256 before publishing it. The model is downloaded as a separate release
-asset and installed locally; inference does not use the network. The upstream
-Apache-2.0 license text is included with the app and installed at
-`~/.local/share/skript/models/formatter/LICENSE`.
+Vesper Quill 0.8B is a dictation-cleanup model fine-tuned from Qwen3.5-0.8B for
+punctuation, capitalization and light cleanup in 21 languages plus Hinglish and
+Tanglish, trained not to answer, translate, summarize or add content. The
+upstream model repository declares Apache-2.0, and the Qwen3.5-0.8B base model
+is also Apache-2.0. The release pipeline pins this repository revision and
+verifies the downloaded GGUF SHA256 before publishing it. The model is
+downloaded as a separate release asset and installed locally; inference does
+not use the network. The upstream Apache-2.0 license text is included with the
+app and installed at `~/.local/share/skript/models/formatter/LICENSE`.
 
 Among the transitive dependencies, `llama-cpp-python` is the local CPU inference
 runtime and is distributed under the MIT license. Its source and license are at

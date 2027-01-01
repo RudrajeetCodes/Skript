@@ -43,14 +43,14 @@ The installer automatically:
 - Installs required system dependencies (`ydotool`, `wl-clipboard`, Python).
 - Sets up a local Python environment with pinned, checksum-verified dependencies.
 - Installs the bundled offline speech recognition model.
-- Downloads and verifies the 1.1 GB Qwen GGUF text-formatting model.
+- Downloads and verifies the 510 MB Vesper Quill GGUF text-formatting model.
 - Configures the GNOME extension, ydotool system service and desktop integration.
 
 The speech recognition model is included in the release archive (about 73 MB for
 `model.bin` and roughly 78 MB including its tokenizer and configuration files)
 and is installed to `~/.local/share/skript/models/hinglish/ct2/int8/`.
 
-The formatter adds about 1.04 GiB of model storage and is installed to
+The formatter adds about 510 MB of model storage and is installed to
 `~/.local/share/skript/models/formatter/`. The larger initial download is
 verified with its published SHA256 file. The model is kept locally for offline
 inference. You can turn formatting off in Settings → General.
@@ -94,14 +94,15 @@ Skript processes speech and formatting locally on your machine.
 - No account required.
 - Audio stays on your machine.
 - Both English and Hinglish recognition use the bundled MSpider3/whisper-hindi2hinglish-swift-ct2 model (CTranslate2 INT8), which outputs Roman-script Hinglish and English. There is no separate English model. Optional GPU acceleration runs the same local model on the NVIDIA GPU; it does not send audio off the device.
-- Optional formatting uses a local Qwen2.5-1.5B-Instruct GGUF model on the CPU through llama.cpp. No transcript leaves the device.
+- Optional formatting uses a local Vesper Quill 0.8B GGUF model (Qwen3.5-0.8B base) on the CPU through llama.cpp. No transcript leaves the device.
 
 Internet access is required for the initial installation. Once installed, speech recognition and formatting work offline.
 The local formatter also runs offline after its model has been installed. If it
 is unavailable, disabled, times out, or returns invalid text, Skript inserts
-the original ASR transcript. The formatter is prompted to preserve Hinglish
-code-switching in Roman Hindi and never translate it; its Hinglish quality still depends on
-the spoken sample and is not guaranteed by the model's multilingual label.
+the original ASR transcript. The formatter is prompted to preserve the
+transcript's language and code-switching without translating Hinglish; its
+Hinglish quality still depends on the spoken sample and is not guaranteed by the
+model's multilingual label.
 
 Common Indian first names and surnames are normalized to standard spelling and
 capitalization (for example, `rahul` becomes `Rahul`, `pooja`/`puja` becomes
@@ -156,11 +157,12 @@ Hinglish while keeping English in English. The model card declares the model
 under Apache-2.0. See `MODEL-LICENSE.md` for model attribution and licensing
 details.
 
-The optional offline formatter is Qwen2.5-1.5B-Instruct-GGUF (Q4_K_M), pinned at
-revision `91cad51170dc346986eccefdc2dd33a9da36ead9` and distributed as a separate
-release asset, `skript-format-model.gguf` (1,117,320,736 bytes, Apache-2.0). It
-is downloaded separately and installed locally; the upstream license text is
-installed at `~/.local/share/skript/models/formatter/LICENSE`.
+The optional offline formatter is Vesper Quill 0.8B GGUF (Q4_K_M, Qwen3.5-0.8B
+base), pinned at revision `ceb1029725f444419a157bf41e6920cc790df312` and
+distributed as a separate release asset, `skript-format-model.gguf`
+(534,702,880 bytes, Apache-2.0). It is downloaded separately and installed
+locally; the upstream license text is installed at
+`~/.local/share/skript/models/formatter/LICENSE`.
 
 ## Troubleshooting
 
