@@ -10,8 +10,9 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
-    VK_RSHIFT, VK_RWIN, VK_SPACE,
+    KEYEVENTF_UNICODE, VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME,
+    VK_INSERT, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_NEXT, VK_PRIOR,
+    VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, PeekMessageW, PostThreadMessageW,
@@ -22,10 +23,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::asr::AsrWorker;
 use crate::audio::AudioRecorder;
 use crate::audio_processor::preprocess;
-
-pub fn gpu_acceleration_enabled() -> bool {
-    crate::config::load_gpu_enabled()
-}
+use crate::hotkey_common::{
+    normalize_skipped_version, publish_worker_status, send_status, spawn_update_checker,
+    transcribe_and_format, windows_installer_url_for_tag, MAX_RECORDING_DURATION,
+};
 
 pub enum BackendCommand {
     Quit,
@@ -44,6 +45,9 @@ static HOTKEY_EVENT_TX: OnceLock<UnboundedSender<HotkeyEvent>> = OnceLock::new()
 enum HotkeyEvent {
     Pressed,
     Released,
+    Locked,
+    OpenSettings,
+    Quit,
 }
 
 fn emit_hotkey_event(event: HotkeyEvent) {
@@ -120,6 +124,20 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                     return 1;
                 }
             }
+
+            let ctrl_down = is_any_down(&[VK_LCONTROL as i32, VK_RCONTROL as i32]);
+            let shift_down = is_any_down(&[VK_LSHIFT as i32, VK_RSHIFT as i32]);
+            let alt_down = is_any_down(&[VK_LMENU as i32, VK_RMENU as i32]);
+            let win_down = is_any_down(&[VK_LWIN as i32, VK_RWIN as i32]);
+
+            if vk == b'S' as u32 && ctrl_down && shift_down && !alt_down && !win_down {
+                emit_hotkey_event(HotkeyEvent::OpenSettings);
+                return 1;
+            }
+            if vk == b'Q' as u32 && ctrl_down && !shift_down && !alt_down && !win_down {
+                emit_hotkey_event(HotkeyEvent::Quit);
+                return 1;
+            }
         }
     }
 
@@ -189,6 +207,91 @@ fn spawn_keyboard_hook() -> KeyboardHookGuard {
     }
 }
 
+fn spawn_session_watcher() {
+    let _ = std::thread::Builder::new()
+        .name("skript-session-watcher".into())
+        .spawn(|| unsafe {
+            use windows_sys::Win32::System::Power::{
+                RegisterSuspendResumeNotification, UnregisterSuspendResumeNotification,
+            };
+            use windows_sys::Win32::System::RemoteDesktop::{
+                WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
+                NOTIFY_FOR_THIS_SESSION,
+            };
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+                RegisterClassW, TranslateMessage, UnregisterClassW, DEVICE_NOTIFY_WINDOW_HANDLE,
+                PBT_APMSUSPEND, WNDCLASSW, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK,
+            };
+
+            unsafe extern "system" fn session_window_proc(
+                hwnd: windows_sys::Win32::Foundation::HWND,
+                msg: u32,
+                wparam: WPARAM,
+                lparam: LPARAM,
+            ) -> LRESULT {
+                if msg == WM_WTSSESSION_CHANGE && wparam == WTS_SESSION_LOCK as WPARAM {
+                    emit_hotkey_event(HotkeyEvent::Locked);
+                    return 0;
+                }
+                if msg == WM_POWERBROADCAST && wparam == PBT_APMSUSPEND as WPARAM {
+                    emit_hotkey_event(HotkeyEvent::Locked);
+                    return 1;
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+
+            let class_name: Vec<u16> = "SkriptSessionWatcher\0".encode_utf16().collect();
+            let hinstance = GetModuleHandleW(std::ptr::null());
+            let wc = WNDCLASSW {
+                style: 0,
+                lpfnWndProc: Some(session_window_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinstance,
+                hIcon: std::ptr::null_mut(),
+                hCursor: std::ptr::null_mut(),
+                hbrBackground: std::ptr::null_mut(),
+                lpszMenuName: std::ptr::null(),
+                lpszClassName: class_name.as_ptr(),
+            };
+            RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                class_name.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                hinstance,
+                std::ptr::null(),
+            );
+            if hwnd.is_null() {
+                return;
+            }
+            WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+            let power_notify =
+                RegisterSuspendResumeNotification(hwnd, DEVICE_NOTIFY_WINDOW_HANDLE);
+
+            let mut message: MSG = std::mem::zeroed();
+            while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+
+            if power_notify != 0 {
+                UnregisterSuspendResumeNotification(power_notify);
+            }
+            WTSUnRegisterSessionNotification(hwnd);
+            DestroyWindow(hwnd);
+            UnregisterClassW(class_name.as_ptr(), hinstance);
+        });
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuntimeStatusKind {
     Idle,
@@ -232,7 +335,6 @@ pub enum UiEvent {
     RecordingLevel(f32),
 }
 
-const MAX_RECORDING_DURATION: Duration = Duration::from_secs(60);
 const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn worker_idle_timeout() -> Duration {
@@ -267,9 +369,26 @@ fn parse_shortcut(spec: &str) -> ParsedShortcut {
 
     let vk = match key_part {
         "space" => VK_SPACE as i32,
+        "return" | "enter" => VK_RETURN as i32,
+        "tab" => VK_TAB as i32,
+        "escape" | "esc" => VK_ESCAPE as i32,
+        "backspace" => VK_BACK as i32,
+        "delete" => VK_DELETE as i32,
+        "insert" => VK_INSERT as i32,
+        "home" => VK_HOME as i32,
+        "end" => VK_END as i32,
+        "pageup" => VK_PRIOR as i32,
+        "pagedown" => VK_NEXT as i32,
+        "left" => VK_LEFT as i32,
+        "right" => VK_RIGHT as i32,
+        "up" => VK_UP as i32,
+        "down" => VK_DOWN as i32,
         s if s.len() == 1 => {
             let ch = s.chars().next().unwrap().to_ascii_uppercase();
             ch as i32
+        }
+        s if s.starts_with('f') && s[1..].parse::<i32>().is_ok_and(|n| (1..=24).contains(&n)) => {
+            VK_F1 as i32 + s[1..].parse::<i32>().unwrap() - 1
         }
         _ => 'L' as i32,
     };
@@ -300,10 +419,13 @@ fn shortcut_display(spec: &str) -> String {
     }
     let key = lower.rsplit('>').next().unwrap_or("").trim();
     if !key.is_empty() {
-        parts.push(if key == "space" {
-            "Space".to_owned()
-        } else {
-            key.to_uppercase()
+        parts.push(match key {
+            "space" => "Space".to_owned(),
+            "return" | "enter" => "Enter".to_owned(),
+            "escape" | "esc" => "Esc".to_owned(),
+            "pageup" => "Page Up".to_owned(),
+            "pagedown" => "Page Down".to_owned(),
+            key => key.to_uppercase(),
         });
     }
     parts.join(" + ")
@@ -317,60 +439,100 @@ fn is_any_down(keys: &[i32]) -> bool {
     keys.iter().any(|key| is_key_down(*key))
 }
 
-fn type_unicode_text(text: &str) {
-    let mut inputs: Vec<INPUT> = Vec::new();
-    for unit in text.encode_utf16() {
-        inputs.push(INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: 0,
-                    wScan: unit,
-                    dwFlags: KEYEVENTF_UNICODE,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        });
-        inputs.push(INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: 0,
-                    wScan: unit,
-                    dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        });
-    }
-    if !inputs.is_empty() {
-        let sent = unsafe {
-            SendInput(
-                inputs.len() as u32,
-                inputs.as_ptr(),
-                std::mem::size_of::<INPUT>() as i32,
-            )
-        };
-        if sent != inputs.len() as u32 {
-            eprintln!("[Skript] Text injection was blocked by Windows.");
+fn release_modifiers_before_typing() {
+    let modifiers = [
+        VK_LCONTROL as i32,
+        VK_RCONTROL as i32,
+        VK_LSHIFT as i32,
+        VK_RSHIFT as i32,
+        VK_LMENU as i32,
+        VK_RMENU as i32,
+        VK_LWIN as i32,
+        VK_RWIN as i32,
+    ];
+    for _ in 0..50 {
+        if !is_any_down(&modifiers) {
+            return;
         }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
-fn send_status(ui_events: &Sender<UiEvent>, kind: RuntimeStatusKind, detail: impl Into<String>) {
-    let _ = ui_events.send(UiEvent::StatusChanged {
-        kind,
-        detail: detail.into(),
-    });
+fn type_unicode_text(text: &str) -> Result<(), ()> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    for chunk in units.chunks(16) {
+        let mut inputs: Vec<INPUT> = Vec::with_capacity(chunk.len() * 2);
+        for &unit in chunk {
+            inputs.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: 0,
+                        wScan: unit,
+                        dwFlags: KEYEVENTF_UNICODE,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            });
+            inputs.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: 0,
+                        wScan: unit,
+                        dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            });
+        }
+
+        let mut offset = 0usize;
+        for _ in 0..3 {
+            let remaining = &inputs[offset..];
+            if remaining.is_empty() {
+                break;
+            }
+            let sent = unsafe {
+                SendInput(
+                    remaining.len() as u32,
+                    remaining.as_ptr(),
+                    std::mem::size_of::<INPUT>() as i32,
+                )
+            };
+            offset += sent as usize;
+            if offset >= inputs.len() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if offset < inputs.len() {
+            eprintln!("[Skript] Text injection was blocked by Windows.");
+            return Err(());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    Ok(())
+}
+
+async fn wait_recording_deadline(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => {
+            tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await
+        }
+        None => std::future::pending::<()>().await,
+    }
 }
 
 pub async fn run_with_commands(
     mut commands: UnboundedReceiver<BackendCommand>,
     ui_events: Sender<UiEvent>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let latest_release_tag = spawn_update_checker(ui_events.clone());
     let mut asr_worker: Option<AsrWorker> = None;
+    publish_worker_status(&asr_worker, &ui_events).await;
     let initial_keybind = crate::config::load_keybind();
     let mut shortcut = parse_shortcut(&initial_keybind);
     HOTKEY_SPEC.store(pack_shortcut(&shortcut), Ordering::Relaxed);
@@ -380,6 +542,7 @@ pub async fn run_with_commands(
     let (hotkey_tx, mut hotkey_rx) = tokio::sync::mpsc::unbounded_channel();
     let _ = HOTKEY_EVENT_TX.set(hotkey_tx);
     let _keyboard_hook = spawn_keyboard_hook();
+    spawn_session_watcher();
 
     let mut is_recording = false;
     let mut stop_requested = false;
@@ -392,6 +555,9 @@ pub async fn run_with_commands(
     let mut worker_idle_tick = tokio::time::interval(idle_check_interval);
 
     println!("[Skript] Windows hotkey listener active.");
+    println!("[Skript] Hold your shortcut to record. Release to transcribe.");
+    println!("[Skript] Ctrl + Shift + S opens Settings.");
+    println!("[Skript] Ctrl + Q quits Skript.");
     send_status(&ui_events, RuntimeStatusKind::Idle, "Ready to record");
 
     let mut level_tick = tokio::time::interval(Duration::from_millis(16));
@@ -403,6 +569,10 @@ pub async fn run_with_commands(
                 match cmd {
                     BackendCommand::Quit => break,
                     BackendCommand::SetKeybind(kb) => {
+                        if is_recording {
+                            eprintln!("[Skript] Cannot change the shortcut while recording.");
+                            continue;
+                        }
                         let kb = kb.trim().to_owned();
                         if kb.is_empty() {
                             eprintln!("[Skript] Ignoring an empty shortcut.");
@@ -417,23 +587,89 @@ pub async fn run_with_commands(
                         } else {
                             println!("[Skript] Keybind saved: {kb}");
                         }
-                        let _ = ui_events
-                            .send(UiEvent::KeybindChanged(shortcut_display(&kb)));
+                        let actual_trigger = shortcut_display(&kb);
+                        println!("[Skript] Active push-to-talk shortcut: {actual_trigger}");
+                        let _ = ui_events.send(UiEvent::KeybindChanged(actual_trigger));
                     }
-                    BackendCommand::SetGpuEnabled(_) => {
-                        if let Some(worker) = asr_worker.as_mut() {
-                            let _ = worker.restart().await;
+                    BackendCommand::SetGpuEnabled(enabled) => {
+                        println!(
+                            "[Skript] Applying GPU acceleration: {}.",
+                            if enabled { "enabled" } else { "disabled" }
+                        );
+                        if let Some(worker) = asr_worker.as_ref() {
+                            match worker.restart().await {
+                                Ok(status) => {
+                                    let _ = ui_events.send(UiEvent::WorkerStatus {
+                                        gpu_active: status.gpu_active,
+                                        model_loaded: status.model_loaded,
+                                    });
+                                }
+                                Err(error) => {
+                                    eprintln!("[Skript] Could not restart ASR worker: {error}");
+                                }
+                            }
+                        } else {
+                            let _ = ui_events.send(UiEvent::WorkerStatus {
+                                gpu_active: false,
+                                model_loaded: false,
+                            });
                         }
+                        last_activity = Instant::now();
                     }
                     BackendCommand::OpenUpdate => {
                         use std::os::windows::process::CommandExt;
-                        let _ = std::process::Command::new("cmd")
-                            .args(["/C", "start", "", "https://github.com/RudrajeetCodes/Skript/releases/latest"])
-                            .creation_flags(0x08000000)
+                        let tag = latest_release_tag
+                            .lock()
+                            .ok()
+                            .and_then(|stored_tag| stored_tag.clone());
+                        let installer_url = windows_installer_url_for_tag(tag.as_deref());
+                        let escaped = installer_url.replace('\'', "''");
+                        let script = format!(
+                            "$ProgressPreference='SilentlyContinue'; irm '{}' | iex",
+                            escaped
+                        );
+                        let spawned = std::process::Command::new("powershell.exe")
+                            .args([
+                                "-NoProfile",
+                                "-ExecutionPolicy",
+                                "Bypass",
+                                "-Command",
+                                &script,
+                            ])
+                            .creation_flags(0x00000010)
                             .spawn();
+                        match spawned {
+                            Ok(_) => println!("[Skript] Update installer opened in PowerShell."),
+                            Err(error) => {
+                                eprintln!(
+                                    "[Skript] Could not open update installer: {error}"
+                                );
+                                let _ = std::process::Command::new("cmd")
+                                    .args([
+                                        "/C",
+                                        "start",
+                                        "",
+                                        crate::hotkey_common::releases_page_url(),
+                                    ])
+                                    .creation_flags(0x08000000)
+                                    .spawn();
+                            }
+                        }
                     }
                     BackendCommand::SkipUpdate(v) => {
-                        let _ = crate::config::save_skipped_update_version(&v);
+                        let Some(version) = normalize_skipped_version(&v) else {
+                            eprintln!("[Skript] Ignoring an empty skipped update version.");
+                            continue;
+                        };
+                        if let Err(error) =
+                            crate::config::save_skipped_update_version(&version)
+                        {
+                            eprintln!(
+                                "[Skript] Could not save skipped update version: {error}"
+                            );
+                        } else {
+                            println!("[Skript] Skipping update version {version}.");
+                        }
                     }
                     BackendCommand::SetDarkMode(_) => {}
                 }
@@ -442,23 +678,47 @@ pub async fn run_with_commands(
                 match event {
                     HotkeyEvent::Pressed => {
                         if !is_recording && !stop_requested {
-                            let mic = crate::config::load_microphone();
-                            let device = if mic == "Default Microphone" { None } else { Some(mic.as_str()) };
-                            match AudioRecorder::start_with_device(device) {
+                            let selected_microphone = crate::config::load_microphone();
+                            let microphone = if selected_microphone == "Default Microphone" {
+                                None
+                            } else {
+                                Some(selected_microphone.as_str())
+                            };
+                            println!(
+                                "[Skript] Selected microphone: {}",
+                                selected_microphone
+                            );
+                            let recording = match AudioRecorder::start_with_device(microphone) {
+                                Err(error) if microphone.is_some() => {
+                                    eprintln!(
+                                        "[Skript] Selected microphone unavailable ({error}); falling back to system default."
+                                    );
+                                    AudioRecorder::start_with_device(None)
+                                }
+                                result => result,
+                            };
+                            match recording {
                                 Ok(rec) => {
                                     recording_level = Some(rec.level_handle());
                                     recorder = Some(rec);
                                     is_recording = true;
-                                    recording_deadline = Some(Instant::now() + MAX_RECORDING_DURATION);
-                                    println!("[Skript] Recording started.");
-                                    send_status(&ui_events, RuntimeStatusKind::Recording, "Listening...");
+                                    recording_deadline =
+                                        Some(Instant::now() + MAX_RECORDING_DURATION);
+                                    println!("[Skript] RECORDING START");
+                                    send_status(
+                                        &ui_events,
+                                        RuntimeStatusKind::Recording,
+                                        "Recording audio...",
+                                    );
                                 }
                                 Err(error) => {
-                                    eprintln!("[Skript] Could not start microphone: {error}");
+                                    eprintln!(
+                                        "[Skript] Could not start recording: {error}"
+                                    );
                                     send_status(
                                         &ui_events,
                                         RuntimeStatusKind::Error,
-                                        &format!("Microphone error: {error}"),
+                                        "Microphone unavailable",
                                     );
                                 }
                             }
@@ -468,6 +728,31 @@ pub async fn run_with_commands(
                         if is_recording {
                             stop_requested = true;
                         }
+                    }
+                    HotkeyEvent::Locked => {
+                        if is_recording {
+                            println!("[Skript] Screen locked or system suspending; cancelling recording.");
+                            is_recording = false;
+                            stop_requested = false;
+                            recording_deadline = None;
+                            recording_level = None;
+                            if let Some(rec) = recorder.take() {
+                                let _ = rec.stop();
+                            }
+                            last_activity = Instant::now();
+                            send_status(
+                                &ui_events,
+                                RuntimeStatusKind::Idle,
+                                "Ready to record",
+                            );
+                        }
+                    }
+                    HotkeyEvent::OpenSettings => {
+                        let _ = ui_events.send(UiEvent::ShowSettings);
+                    }
+                    HotkeyEvent::Quit => {
+                        println!("[Skript] Quit shortcut activated.");
+                        break;
                     }
                 }
             }
@@ -480,13 +765,31 @@ pub async fn run_with_commands(
                 }
             }
             _ = level_tick.tick(), if is_recording => {
-                if recording_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                    stop_requested = true;
-                }
                 if let Some(level) = recording_level.as_ref() {
                     let rms = f32::from_bits(level.load(Ordering::Relaxed));
                     let normalized = (rms * 6.0).clamp(0.05, 1.0);
                     let _ = ui_events.send(UiEvent::RecordingLevel(normalized));
+                }
+            }
+            _ = wait_recording_deadline(recording_deadline) => {
+                if is_recording {
+                    eprintln!(
+                        "[Skript] Recording exceeded {} seconds; cancelling.",
+                        MAX_RECORDING_DURATION.as_secs()
+                    );
+                    is_recording = false;
+                    stop_requested = false;
+                    recording_deadline = None;
+                    recording_level = None;
+                    if let Some(rec) = recorder.take() {
+                        let _ = rec.stop();
+                    }
+                    last_activity = Instant::now();
+                    send_status(
+                        &ui_events,
+                        RuntimeStatusKind::Idle,
+                        "Ready to record",
+                    );
                 }
             }
         }
@@ -498,66 +801,83 @@ pub async fn run_with_commands(
             recording_level = None;
             if let Some(rec) = recorder.take() {
                 let audio = rec.stop();
+                println!("[Skript] RECORDING STOP");
                 println!(
-                    "[Skript] Recording stopped ({} samples at {} Hz).",
-                    audio.samples.len(),
-                    audio.sample_rate
+                    "[Skript] Captured {:.2} seconds ({} samples).",
+                    audio.duration_seconds(),
+                    audio.samples.len()
                 );
-                send_status(&ui_events, RuntimeStatusKind::Processing, "Transcribing audio...");
-                match preprocess(&audio) {
+                send_status(
+                    &ui_events,
+                    RuntimeStatusKind::Processing,
+                    "Transcribing audio...",
+                );
+                let mut failure_detail = "Transcription failed";
+                let success = match preprocess(&audio) {
                     Ok(processed) => {
-                        if asr_worker.is_none() {
-                            match AsrWorker::start().await {
-                                Ok(worker) => asr_worker = Some(worker),
-                                Err(error) => {
-                                    eprintln!("[Skript] ASR worker failed to start: {error}");
-                                    send_status(
-                                        &ui_events,
-                                        RuntimeStatusKind::Error,
-                                        &format!("ASR worker error: {error}"),
-                                    );
+                        println!(
+                            "[Skript] Audio ready: {:.2}s, {} Hz, {} samples.",
+                            processed.duration_seconds(),
+                            processed.sample_rate,
+                            processed.samples.len()
+                        );
+                        match transcribe_and_format(&mut asr_worker, &processed, &ui_events)
+                            .await
+                        {
+                            Ok(insertion_text) => {
+                                let trimmed = insertion_text.trim();
+                                if !trimmed.is_empty() {
+                                    release_modifiers_before_typing();
+                                    println!("[Skript] Injecting transcription: {trimmed}");
+                                    match type_unicode_text(trimmed) {
+                                        Ok(()) => true,
+                                        Err(()) => {
+                                            eprintln!("[Skript] Text injection failed.");
+                                            failure_detail = "Could not insert text";
+                                            false
+                                        }
+                                    }
+                                } else {
+                                    println!("[Skript] Transcription was empty.");
+                                    true
                                 }
                             }
-                        }
-                        if let Some(worker) = asr_worker.as_mut() {
-                            match worker.transcribe(&processed, "hinglish").await {
-                                Ok(text) => {
-                                    let trimmed = text.trim();
-                                    if !trimmed.is_empty() {
-                                        println!("[Skript] Injecting transcription: {trimmed}");
-                                        type_unicode_text(trimmed);
-                                    } else {
-                                        println!("[Skript] Transcription was empty.");
-                                    }
-                                    send_status(
-                                        &ui_events,
-                                        RuntimeStatusKind::Idle,
-                                        "Ready to record",
-                                    );
-                                }
-                                Err(error) => {
-                                    eprintln!("[Skript] Transcription failed: {error}");
-                                    send_status(
-                                        &ui_events,
-                                        RuntimeStatusKind::Error,
-                                        &format!("Transcription error: {error}"),
-                                    );
-                                }
+                            Err(error) => {
+                                eprintln!("[Skript] Transcription failed: {error}");
+                                failure_detail = "Transcription failed";
+                                false
                             }
                         }
                     }
                     Err(error) => {
                         eprintln!("[Skript] Audio preprocessing failed: {error}");
-                        send_status(
-                            &ui_events,
-                            RuntimeStatusKind::Error,
-                            &format!("Audio error: {error}"),
-                        );
+                        failure_detail = "Audio processing failed";
+                        false
                     }
+                };
+
+                publish_worker_status(&asr_worker, &ui_events).await;
+
+                if success {
+                    send_status(
+                        &ui_events,
+                        RuntimeStatusKind::Idle,
+                        "Ready to record",
+                    );
+                } else {
+                    send_status(
+                        &ui_events,
+                        RuntimeStatusKind::Error,
+                        failure_detail,
+                    );
                 }
             }
             last_activity = Instant::now();
         }
+    }
+
+    if let Some(rec) = recorder.take() {
+        let _ = rec.stop();
     }
 
     HOTKEY_SPEC.store(0, Ordering::Relaxed);

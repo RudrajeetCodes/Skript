@@ -3,6 +3,7 @@ pub mod asr;
 pub mod audio;
 pub mod audio_processor;
 pub mod config;
+pub mod hotkey_common;
 #[cfg(target_os = "linux")]
 pub mod hotkey;
 #[cfg(target_os = "windows")]

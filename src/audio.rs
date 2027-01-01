@@ -264,6 +264,18 @@ pub fn default_input_device_name() -> Option<String> {
         }
     }
 
+    #[cfg(not(target_os = "linux"))]
+    {
+        let host = cpal::default_host();
+        if let Some(device) = host.default_input_device() {
+            if let Ok(name) = device.name() {
+                if !name.trim().is_empty() {
+                    return Some(name);
+                }
+            }
+        }
+    }
+
     input_device_names().into_iter().next()
 }
 

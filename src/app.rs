@@ -8,8 +8,10 @@ use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::hotkey::{BackendCommand, UiEvent};
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
 
+#[cfg(not(windows))]
 fn play_sound(sound_paths: &[&str]) {
     let paths: Vec<String> = sound_paths.iter().map(|s| (*s).to_string()).collect();
     std::thread::spawn(move || {
@@ -32,9 +34,57 @@ fn play_sound(sound_paths: &[&str]) {
     });
 }
 
+#[cfg(windows)]
+fn play_sound(sound_paths: &[&str]) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Media::Audio::{
+        PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_NODEFAULT,
+    };
+
+    let paths: Vec<String> = sound_paths.iter().map(|s| (*s).to_string()).collect();
+    std::thread::spawn(move || {
+        for path in &paths {
+            if !std::path::Path::new(path).exists() {
+                continue;
+            }
+            let wide: Vec<u16> = std::ffi::OsStr::new(path)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let played = unsafe {
+                PlaySoundW(
+                    wide.as_ptr(),
+                    std::ptr::null_mut(),
+                    SND_FILENAME | SND_ASYNC | SND_NODEFAULT,
+                )
+            };
+            if played != 0 {
+                return;
+            }
+        }
+        let alias: Vec<u16> = "SystemAsterisk\0".encode_utf16().collect();
+        unsafe {
+            PlaySoundW(
+                alias.as_ptr(),
+                std::ptr::null_mut(),
+                SND_ALIAS | SND_ASYNC | SND_NODEFAULT,
+            );
+        }
+    });
+}
+
 fn play_ui_click() {
     let local_click = format!("{}/assets/sounds/click.wav", env!("CARGO_MANIFEST_DIR"));
+    let exe_click = std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.parent()
+                .map(|dir| dir.join("assets").join("sounds").join("click.wav"))
+        })
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
     play_sound(&[
+        exe_click.as_str(),
         local_click.as_str(),
         "/usr/share/skript/assets/sounds/click.wav",
         "/usr/share/sounds/freedesktop/stereo/message.oga",

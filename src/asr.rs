@@ -216,7 +216,7 @@ impl AsrWorker {
             )
             .env(
                 "SKRIPT_USE_GPU",
-                if crate::hotkey::gpu_acceleration_enabled() {
+                if crate::hotkey_common::gpu_acceleration_enabled() {
                     "1"
                 } else {
                     "0"

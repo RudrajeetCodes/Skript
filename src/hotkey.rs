@@ -27,6 +27,10 @@ use tokio::{
 
 use crate::audio::AudioRecorder;
 use crate::audio_processor::preprocess;
+use crate::hotkey_common::{
+    installer_url_for_tag, normalize_skipped_version, publish_worker_status, releases_page_url,
+    send_status, spawn_update_checker, transcribe_and_format, MAX_RECORDING_DURATION,
+};
 
 const SHORTCUT_ID_PREFIX: &str = "skript-push-to-talk";
 const SETTINGS_SHORTCUT_ID: &str = "skript-open-settings";
@@ -35,15 +39,7 @@ const QUIT_SHORTCUT_ID: &str = "skript-quit";
 const EXTENSION_ID: &str = "skript-overlay@local";
 const APP_ID: &str = "io.github.rudrajeetcodes.skript";
 const DEFAULT_MICROPHONE: &str = "Default Microphone";
-const MAX_RECORDING_DURATION: Duration = Duration::from_secs(120);
 const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-
-pub(crate) fn gpu_acceleration_enabled() -> bool {
-    env::var("SKRIPT_USE_GPU")
-        .ok()
-        .map(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
-        .unwrap_or_else(crate::config::load_gpu_enabled)
-}
 
 fn worker_idle_timeout() -> Duration {
     env::var("SKRIPT_WORKER_IDLE_SECONDS")
@@ -53,9 +49,6 @@ fn worker_idle_timeout() -> Duration {
         .map(Duration::from_secs)
         .unwrap_or(WORKER_IDLE_TIMEOUT)
 }
-const RELEASES_PAGE_URL: &str = "https://github.com/RudrajeetCodes/Skript/releases/latest";
-const RELEASE_TAG_URL_PREFIX: &str = "https://raw.githubusercontent.com/RudrajeetCodes/Skript/";
-const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const UPDATE_INSTALL_SCRIPT_TEMPLATE: &str = r#"set -u
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
 tmp_dir=""
@@ -90,50 +83,12 @@ read -r -p "Press Enter to close this window..." _ || true
 exit "$status"
 "#;
 
-fn release_tag_from_effective_url(url: &str) -> Option<&str> {
-    let tag = url.trim().trim_end_matches('/').rsplit('/').next()?;
-    if tag.is_empty() || tag == "latest" || tag == "releases" || tag == "tag" {
-        return None;
-    }
-    Some(tag)
-}
-
-fn installer_url_for_tag(tag: Option<&str>) -> String {
-    match tag {
-        Some(tag) => format!("{RELEASE_TAG_URL_PREFIX}{tag}/install.sh"),
-        None => {
-            "https://raw.githubusercontent.com/RudrajeetCodes/Skript/main/install.sh".to_owned()
-        }
-    }
-}
-
 fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 fn update_install_script(installer_url: &str) -> String {
     UPDATE_INSTALL_SCRIPT_TEMPLATE.replace("__INSTALLER_URL__", &shell_single_quote(installer_url))
-}
-
-async fn fetch_latest_release_tag() -> Option<String> {
-    let output = Command::new("curl")
-        .args([
-            "-fsSL",
-            "--max-time",
-            "5",
-            "-o",
-            "/dev/null",
-            "-w",
-            "%{url_effective}",
-            RELEASES_PAGE_URL,
-        ])
-        .output()
-        .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    release_tag_from_effective_url(&String::from_utf8_lossy(&output.stdout)).map(ToOwned::to_owned)
 }
 
 const TERMINAL_CANDIDATES: [&str; 5] = ["ptyxis", "kgx", "gnome-terminal", "kitty", "xterm"];
@@ -163,104 +118,6 @@ fn launch_update_terminal(script: &str) -> std::io::Result<()> {
         ErrorKind::NotFound,
         "No supported terminal emulator found (tried ptyxis, kgx, gnome-terminal, kitty, xterm)",
     ))
-}
-
-fn is_newer_version(latest: &str, current: &str) -> bool {
-    let parse = |version: &str| -> Option<Vec<u64>> {
-        version.trim_start_matches('v').split('.').map(|part| part.parse::<u64>().ok()).collect()
-    };
-    let (Some(mut latest), Some(mut current)) = (parse(latest), parse(current)) else { return false };
-    let width = latest.len().max(current.len());
-    latest.resize(width, 0);
-    current.resize(width, 0);
-    latest > current
-}
-
-#[cfg(test)]
-mod version_tests {
-    use super::is_newer_version;
-
-    #[test]
-    fn only_newer_release_versions_trigger_updates() {
-        assert!(is_newer_version("1.0.7", "1.0.6"));
-        assert!(!is_newer_version("1.0.6", "1.0.6"));
-        assert!(!is_newer_version("1.0.5", "1.0.6"));
-        assert!(!is_newer_version("not-a-version", "1.0.6"));
-    }
-
-    #[test]
-    fn version_comparison_handles_edge_cases() {
-        assert!(is_newer_version("v1.2", "1.1.9"));
-        assert!(!is_newer_version("1.2", "1.2.0"));
-        assert!(is_newer_version("1.1.0.1", "1.1.0"));
-        assert!(!is_newer_version("1.1.0", "1.1.0.0"));
-        assert!(is_newer_version("v2.0.0", "1.99.99"));
-        assert!(!is_newer_version("v1.1.0-beta", "1.0.0"));
-        assert!(!is_newer_version("1.1..0", "1.0.0"));
-        assert!(!is_newer_version("", "1.0.0"));
-        assert!(!is_newer_version("v1.1.0", "1.1.0"));
-    }
-
-    #[test]
-    fn update_installer_script_is_valid_bash_and_quotes_url() {
-        let script = super::update_install_script(
-            "https://raw.githubusercontent.com/RudrajeetCodes/Skript/v1.2.3/install.sh",
-        );
-        let output = std::process::Command::new("bash")
-            .args(["-n", "-c", &script])
-            .output()
-            .expect("bash should be available");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(script.contains("mktemp -d"));
-        assert!(script.contains("read -r -p"));
-        assert!(script.contains(
-            "'https://raw.githubusercontent.com/RudrajeetCodes/Skript/v1.2.3/install.sh'"
-        ));
-        assert!(script.contains("log out and back in"));
-    }
-
-    #[test]
-    fn release_redirect_parsing_and_installer_urls_are_pinned_to_tags() {
-        assert_eq!(
-            super::release_tag_from_effective_url(
-                "https://github.com/RudrajeetCodes/Skript/releases/tag/v1.2.3"
-            ),
-            Some("v1.2.3")
-        );
-        assert_eq!(
-            super::release_tag_from_effective_url(
-                "https://github.com/RudrajeetCodes/Skript/releases/latest"
-            ),
-            None
-        );
-        assert_eq!(
-            super::release_tag_from_effective_url(
-                "https://github.com/RudrajeetCodes/Skript/releases"
-            ),
-            None
-        );
-        assert_eq!(
-            super::installer_url_for_tag(Some("v1.2.3")),
-            "https://raw.githubusercontent.com/RudrajeetCodes/Skript/v1.2.3/install.sh"
-        );
-        assert_eq!(
-            super::installer_url_for_tag(None),
-            "https://raw.githubusercontent.com/RudrajeetCodes/Skript/main/install.sh"
-        );
-        assert_eq!(super::shell_single_quote("a'b"), "'a'\\''b'");
-    }
-
-    #[test]
-    fn terminal_launcher_tries_ptyxis_first_for_modern_gnome() {
-        assert_eq!(
-            super::TERMINAL_CANDIDATES,
-            ["ptyxis", "kgx", "gnome-terminal", "kitty", "xterm"]
-        );
-    }
 }
 
 pub enum BackendCommand {
@@ -612,79 +469,11 @@ async fn stop_recording(
     overlay.send("STOP").await;
 }
 
-fn send_status(ui_events: &Sender<UiEvent>, kind: RuntimeStatusKind, detail: &str) {
-    let _ = ui_events.send(UiEvent::StatusChanged {
-        kind,
-        detail: detail.to_owned(),
-    });
-}
-
-async fn ensure_worker(
-    asr_worker: &mut Option<crate::asr::AsrWorker>,
-) -> Result<&crate::asr::AsrWorker, Box<dyn std::error::Error + Send + Sync>> {
-    if asr_worker.is_none() {
-        println!("[Skript] Starting ASR worker on demand...");
-        *asr_worker = Some(crate::asr::AsrWorker::start().await?);
-    }
-    Ok(asr_worker.as_ref().expect("ASR worker initialized"))
-}
-
-async fn publish_worker_status(
-    asr_worker: &Option<crate::asr::AsrWorker>,
-    ui_events: &Sender<UiEvent>,
-) {
-    let Some(asr_worker) = asr_worker else {
-        let _ = ui_events.send(UiEvent::WorkerStatus {
-            gpu_active: false,
-            model_loaded: false,
-        });
-        return;
-    };
-
-    match asr_worker.status().await {
-        Ok(status) => {
-            let _ = ui_events.send(UiEvent::WorkerStatus {
-                gpu_active: status.gpu_active,
-                model_loaded: status.model_loaded,
-            });
-        }
-        Err(error) => eprintln!("[Skript] Could not read worker status: {error}"),
-    }
-}
-
 pub async fn run_with_commands(
     mut commands: UnboundedReceiver<BackendCommand>,
     ui_events: Sender<UiEvent>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let update_sender = ui_events.clone();
-    let latest_release_tag = Arc::new(std::sync::Mutex::new(None::<String>));
-    let latest_release_tag_for_check = Arc::clone(&latest_release_tag);
-    tokio::spawn(async move {
-        let mut last_prompted_version: Option<String> = None;
-        loop {
-            if let Some(tag) = fetch_latest_release_tag().await {
-                let latest = tag.trim_start_matches('v').to_owned();
-                let current_version = if cfg!(debug_assertions) {
-                    env::var("SKRIPT_CURRENT_VERSION")
-                        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned())
-                } else {
-                    env!("CARGO_PKG_VERSION").to_owned()
-                };
-                let skipped = crate::config::load_skipped_update_version();
-                if is_newer_version(&latest, &current_version)
-                    && skipped.as_deref() != Some(latest.as_str())
-                    && last_prompted_version.as_deref() != Some(latest.as_str())
-                {
-                    if let Ok(mut stored_tag) = latest_release_tag_for_check.lock() {
-                        *stored_tag = Some(tag);
-                    }
-                    last_prompted_version = Some(latest.clone());
-                    let _ = update_sender.send(UiEvent::UpdateAvailable(latest));
-                }
-            }
-            sleep(UPDATE_CHECK_INTERVAL).await;
-        }
-    });
+    let latest_release_tag = spawn_update_checker(ui_events.clone());
 
     let mut asr_worker: Option<crate::asr::AsrWorker> = None;
     publish_worker_status(&asr_worker, &ui_events).await;
@@ -777,7 +566,7 @@ pub async fn run_with_commands(
                         if let Err(error) = launch_update_terminal(&script) {
                             eprintln!("[Skript] Could not open installer terminal: {error}");
                             if let Err(open_error) = std::process::Command::new("xdg-open")
-                                .arg(RELEASES_PAGE_URL)
+                                .arg(releases_page_url())
                                 .spawn()
                             {
                                 eprintln!("[Skript] Could not open releases page: {open_error}");
@@ -785,11 +574,10 @@ pub async fn run_with_commands(
                         }
                     }
                     BackendCommand::SkipUpdate(version) => {
-                        let version = version.trim().trim_start_matches('v').to_owned();
-                        if version.is_empty() {
+                        let Some(version) = normalize_skipped_version(&version) else {
                             eprintln!("[Skript] Ignoring an empty skipped update version.");
                             continue;
-                        }
+                        };
                         if let Err(error) = crate::config::save_skipped_update_version(&version) {
                             eprintln!("[Skript] Could not save skipped update version: {error}");
                         } else {
@@ -1060,54 +848,14 @@ pub async fn run_with_commands(
                                     processed.samples.len()
                                 );
 
-                                println!(
-                                    "[Skript] Sending audio to ASR worker..."
-                                );
-
-                                let transcription = match ensure_worker(&mut asr_worker).await {
-                                    Ok(worker) => worker.transcribe(&processed, "hinglish").await,
-                                    Err(error) => Err(error),
-                                };
-                                match transcription {
-                                    Ok(text) => {
-                                        println!(
-                                            "[Skript] TRANSCRIPTION: {text}"
-                                        );
-
-                                        let insertion_text = if crate::config::load_processing() {
-                                            send_status(
-                                                &ui_events,
-                                                RuntimeStatusKind::Processing,
-                                                "Formatting transcript...",
-                                            );
-                                            let formatted = match asr_worker.as_ref() {
-                                                Some(worker) => worker.format_text(&text).await,
-                                                None => Err("ASR worker unavailable".into()),
-                                            };
-                                            match formatted {
-                                                Ok(formatted) if !formatted.trim().is_empty() => {
-                                                    println!(
-                                                        "[Skript] Local formatting completed."
-                                                    );
-                                                    formatted
-                                                }
-                                                Ok(_) => {
-                                                    eprintln!(
-                                                        "[Skript] Formatter returned empty text; using the original transcript."
-                                                    );
-                                                    text.clone()
-                                                }
-                                                Err(error) => {
-                                                    eprintln!(
-                                                        "[Skript] Formatting unavailable; using the original transcript: {error}"
-                                                    );
-                                                    text.clone()
-                                                }
-                                            }
-                                        } else {
-                                            text.clone()
-                                        };
-
+                                match transcribe_and_format(
+                                    &mut asr_worker,
+                                    &processed,
+                                    &ui_events,
+                                )
+                                .await
+                                {
+                                    Ok(insertion_text) => {
                                         match crate::injector::inject_text(&insertion_text).await {
                                             Ok(()) => true,
 

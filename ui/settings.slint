@@ -211,7 +211,9 @@ export component SettingsWindow inherits Window {
         running: root.visible && (root.capturing-keybind || root.status-kind == "recording");
         triggered => {
             root.waveform-phase = root.waveform-phase + 0.22;
-            if (root.waveform-phase > 6.28) { root.waveform-phase = 0; }
+            if (root.waveform-phase > 6.283185307179586) {
+                root.waveform-phase = root.waveform-phase - 6.283185307179586;
+            }
         }
     }
 
@@ -1251,8 +1253,8 @@ export component SettingsWindow inherits Window {
                 }
 
                 for bar[i] in [0, 1, 2, 3, 4, 5, 6, 7]: Rectangle {
-                    x: (96 + i * 12) * S.u;
-                    y: 122 * S.u;
+                    x: (430 + i * 12) * S.u;
+                    y: (parent.height - self.height) / 2;
                     width: 5 * S.u;
                     height: (7 + 13 * abs(sin(root.waveform-phase * 1rad + i * 0.65rad))) * S.u;
                     border-radius: 3 * S.u;
@@ -1455,9 +1457,9 @@ export component SettingsWindow inherits Window {
             drop-shadow-color: Theme.pshadow;
             drop-shadow-offset-y: 6 * S.u;
 
-            T { text: "Skript update available"; s: 28; font-weight: 700; x: 28 * S.u; y: 28 * S.u; }
-            T { text: "Version " + root.update-version + " is ready to install."; s: 19; color: Theme.sub; x: 28 * S.u; y: 78 * S.u; }
-            T { text: "The installer opens in a terminal; quit and reopen Skript afterward."; s: 16; color: Theme.sub2; x: 28 * S.u; y: 111 * S.u; }
+            T { text: "Skript update available"; s: 28; font-weight: 700; x: 28 * S.u; y: 28 * S.u; width: parent.width - 56 * S.u; wrap: word-wrap; }
+            T { text: "Version " + root.update-version + " is ready to install."; s: 19; color: Theme.sub; x: 28 * S.u; y: 78 * S.u; width: parent.width - 56 * S.u; wrap: word-wrap; }
+            T { text: "The installer opens in a terminal; quit and reopen Skript afterward."; s: 16; color: Theme.sub2; x: 28 * S.u; y: 111 * S.u; width: parent.width - 56 * S.u; wrap: word-wrap; }
 
             Card {
                 x: 28 * S.u; y: 169 * S.u; width: 190 * S.u; height: 48 * S.u;
