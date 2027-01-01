@@ -176,12 +176,29 @@ if (-not $ModelValid) {
 }
 Write-Host "Setting up Python virtual environment..."
 $VenvDir = Join-Path $InstallDir "venv"
-if (-not (Test-Path $VenvDir)) {
+$VenvPython = Join-Path $VenvDir "Scripts\python.exe"
+$VenvConfig = Join-Path $VenvDir "pyvenv.cfg"
+$VenvValid = (Test-Path $VenvPython) -and (Test-Path $VenvConfig)
+if ($VenvValid) {
+    & $VenvPython -c "import sys" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { $VenvValid = $false }
+}
+if (-not $VenvValid) {
+    if (Test-Path $VenvDir) {
+        Write-Host "Recreating incomplete Python virtual environment..."
+        Remove-Item -Path $VenvDir -Recurse -Force
+    }
     & $PythonExe -m venv $VenvDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Python virtual environment setup failed with exit code $LASTEXITCODE."
+    }
 }
 $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
 if (-not (Test-Path $VenvPython)) {
     throw "Python virtual environment setup failed: $VenvPython was not created."
+}
+if (-not (Test-Path $VenvConfig)) {
+    throw "Python virtual environment setup failed: $VenvConfig was not created."
 }
 $Req = Join-Path $InstallDir "worker\requirements-windows.txt"
 if (-not (Test-Path $Req)) {
