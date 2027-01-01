@@ -300,6 +300,15 @@ pub fn run_settings(
     #[cfg(windows)]
     let weak_overlay = overlay.as_weak();
     #[cfg(windows)]
+    let overlay_anim = Rc::new(RefCell::new(OverlayAnimation {
+        phase: 0,
+        started: std::time::Instant::now(),
+        clock_started: std::time::Instant::now(),
+        level: 0.0,
+        target_level: 0.0,
+        success: true,
+    }));
+    #[cfg(windows)]
     {
         show_windows_overlay(&overlay);
         let _ = overlay.window().hide();
