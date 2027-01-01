@@ -42,6 +42,33 @@ function Find-Python {
     return $null
 }
 
+function Install-Python {
+    $version = "3.12.10"
+    $installer = Join-Path $env:TEMP "python-$version-amd64.exe"
+
+    $winget = Get-Command "winget" -ErrorAction SilentlyContinue
+    if ($winget -and $winget.Source) {
+        Write-Host "Python 3 not found. Installing with winget..."
+        & $winget.Source install -e --id Python.Python.3.12 --silent --accept-package-agreements --accept-source-agreements 2>$null | Out-Null
+        $found = Find-Python
+        if ($found) { return $found }
+        Write-Host "winget did not provide Python; downloading from python.org..." -ForegroundColor Yellow
+    }
+
+    Write-Host "Python 3 not found. Downloading Python $version from python.org..."
+    Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$version/python-$version-amd64.exe" -OutFile $installer
+
+    Write-Host "Installing Python $version..."
+    $proc = Start-Process -FilePath $installer -ArgumentList "/quiet", "InstallAllUsers=0", "PrependPath=1", "Include_launcher=0", "Include_pip=1", "Include_test=0" -Wait -PassThru
+    Remove-Item $installer -Force -ErrorAction SilentlyContinue
+
+    if ($null -ne $proc.ExitCode -and $proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {
+        throw "Python installation failed with exit code $($proc.ExitCode). Install Python 3.12 from https://www.python.org/downloads/ and rerun this installer."
+    }
+
+    return Find-Python
+}
+
 function Ensure-VcRuntime {
     $required = @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")
     $missing = @()
@@ -79,7 +106,10 @@ Write-Host "Installing Skript for Windows..." -ForegroundColor Cyan
 
 $PythonExe = Find-Python
 if (-not $PythonExe) {
-    throw "Python 3 is required. Install it with 'winget install -e --id Python.Python.3.12', reopen PowerShell, and rerun this installer."
+    $PythonExe = Install-Python
+}
+if (-not $PythonExe) {
+    throw "Python 3 could not be installed automatically. Install Python 3.12 from https://www.python.org/downloads/ and rerun this installer."
 }
 
 Write-Host "Using Python: $PythonExe"
