@@ -91,6 +91,82 @@ def _joined_number_pairs(text: str) -> set[tuple[str, str]]:
     return {(match.group(1), match.group(3)) for match in _JOINED_NUMBER_WORDS_RE.finditer(text)}
 
 
+_CARDINAL_NUMBER_VALUES = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+    "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+    "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40,
+    "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+_NUMBER_SCALES = {"hundred": 100, "thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000}
+_SINGLE_DIGIT_WORDS = {word: value for word, value in _CARDINAL_NUMBER_VALUES.items() if value < 10}
+_NUMBER_RUN_WORDS = frozenset(_CARDINAL_NUMBER_VALUES) | frozenset(_NUMBER_SCALES)
+_NUMBER_RUN_ALTERNATION = "|".join(sorted(_NUMBER_RUN_WORDS, key=len, reverse=True))
+_NUMBER_RUN_TOKEN = r"(?:\d+|" + _NUMBER_RUN_ALTERNATION + r")"
+_NUMBER_RUN_RE = re.compile(
+    r"\b" + _NUMBER_RUN_TOKEN + r"(?:\s+" + _NUMBER_RUN_TOKEN + r")*\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _replace_number_runs(text: str) -> str:
+    return _NUMBER_RUN_RE.sub(" NUM ", text)
+
+
+def _parse_number_words(words: list[str]) -> int | None:
+    if not words:
+        return None
+    if all(word in _SINGLE_DIGIT_WORDS for word in words) and len(words) > 1:
+        return int("".join(str(_SINGLE_DIGIT_WORDS[word]) for word in words))
+    total = 0
+    current = 0
+    for word in words:
+        if word in _CARDINAL_NUMBER_VALUES:
+            current += _CARDINAL_NUMBER_VALUES[word]
+        elif word in _NUMBER_SCALES:
+            total += (current or 1) * _NUMBER_SCALES[word]
+            current = 0
+        else:
+            return None
+    return total + current
+
+
+def _number_values(text: str) -> list[int] | None:
+    masked = _NUMBER_OR_LITERAL.sub(
+        lambda match: match.group(0) if match.group(0).isdigit() else " ", text
+    )
+    tokens = re.findall(r"\d+|[A-Za-z]+", masked.casefold())
+    values: list[int] = []
+    run: list[str] = []
+
+    def flush() -> bool:
+        if not run:
+            return True
+        parsed = _parse_number_words(run)
+        if parsed is None:
+            return False
+        values.append(parsed)
+        run.clear()
+        return True
+
+    for token in tokens:
+        if token.isdigit():
+            if not flush():
+                return None
+            values.append(int(token))
+        elif token in _NUMBER_RUN_WORDS:
+            run.append(token)
+        elif not flush():
+            return None
+    if not flush():
+        return None
+    return values
+
+
+def _non_numeric_protected_items(text: str) -> list[str]:
+    return [item for item in _protected_items(text) if not item.isdigit()]
+
+
 _FORMATTER_STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by",
     "can", "could", "did", "do", "does", "for", "from", "had", "has", "have",
@@ -217,34 +293,44 @@ def _valid_output(source: str, output: object, allow_phonetic_cleanup: bool = Fa
     # so an unstable model response falls back to the recognizer's Roman text.
     if _DEVANAGARI_RE.search(cleaned):
         return False
-    if _CONVERSATIONAL_PREFIX_RE.match(cleaned):
+    prefix = _CONVERSATIONAL_PREFIX_RE.match(cleaned)
+    if prefix and not source.lstrip().casefold().startswith(prefix.group(0).casefold().rstrip()):
         return False
     # A formatter must not silently drop or alter the literal-like items that
-    # are most damaging to change in dictation.
-    if Counter(_protected_items(source)) != Counter(_protected_items(cleaned)):
+    # are most damaging to change in dictation. Bare numbers are compared by
+    # value below so spoken numbers may become digits.
+    if Counter(_non_numeric_protected_items(source)) != Counter(_non_numeric_protected_items(cleaned)):
         return False
     # Keep known names stable too; a similar name is not an acceptable edit.
     if _known_name_counts(source) != _known_name_counts(cleaned):
         return False
     if _joined_number_pairs(output) != _joined_number_pairs(source):
         return False
-    source_words = _content_words(source)
-    output_words = _content_words(cleaned)
+    source_words = _content_words(_replace_number_runs(source))
+    output_words = _content_words(_replace_number_runs(cleaned))
     source_list_numbers = {
         _LIST_ORDINALS[ordinal.casefold()]
         for ordinal in _LIST_ORDINAL_RE.findall(source)
         if ordinal.casefold() in _LIST_ORDINALS
     }
-    is_bullet_conversion = cleaned.startswith("- ") and {1, 2}.issubset(source_list_numbers)
+    is_bullet_conversion = _has_bullet_items(cleaned) and {1, 2}.issubset(source_list_numbers)
     if not is_bullet_conversion and _has_bullet_items(cleaned):
         return False
-    source_number_words = Counter(word for word in _WORD.findall(source.casefold()) if word in _NUMBER_WORDS)
-    output_number_words = Counter(word for word in _WORD.findall(cleaned.casefold()) if word in _NUMBER_WORDS)
+    source_ordinals = Counter(
+        word for word in _WORD.findall(source.casefold()) if word in _ORDINAL_NUMBER_TOKENS
+    )
+    output_ordinals = Counter(
+        word for word in _WORD.findall(cleaned.casefold()) if word in _ORDINAL_NUMBER_TOKENS
+    )
     if is_bullet_conversion:
-        for ordinal in list(source_number_words):
+        for ordinal in list(source_ordinals):
             if ordinal in _LIST_ORDINALS:
-                source_number_words.pop(ordinal, None)
-    if source_number_words != output_number_words:
+                source_ordinals.pop(ordinal, None)
+    if source_ordinals != output_ordinals:
+        return False
+    source_numbers = _number_values(source)
+    output_numbers = _number_values(cleaned)
+    if source_numbers is None or output_numbers is None or source_numbers != output_numbers:
         return False
     if is_bullet_conversion:
         source_words = [
@@ -339,6 +425,7 @@ _ORDINAL_NUMBER_TOKENS = {
 }
 _WORD_EDGE_PUNCT_RE = re.compile(r"^[^\w']+|[^\w']+$")
 _LIST_PREFIX_WORD_RE = re.compile(r"[\w']+")
+_LIST_PREFIX_MAX_WORDS = 12
 _LIST_ORDINALS = {
     "first": 1, "firstly": 1, "second": 2, "secondly": 2,
     "third": 3, "thirdly": 3, "fourth": 4, "fourthly": 4,
@@ -486,7 +573,10 @@ def _extract_spoken_list(text: str) -> tuple[str, list[str]] | None:
         prefix = text[:start].strip(_EDGE_PUNCT)
         if prefix:
             words = _LIST_PREFIX_WORD_RE.findall(prefix)
-            if len(words) > 6 or words[-1].casefold() in _PREFIX_BLOCKERS:
+            if (
+                len(words) > _LIST_PREFIX_MAX_WORDS
+                or words[-1].casefold() in _PREFIX_BLOCKERS
+            ):
                 continue
         items: list[str] = []
         cursor = end

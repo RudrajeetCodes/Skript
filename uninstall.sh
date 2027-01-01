@@ -29,6 +29,7 @@ allowed_target() {
         "${ROOT}/bin/skript" | \
         "${ROOT}/worker/main.py" | \
         "${ROOT}/worker/text_formatter.py" | \
+        "${ROOT}/worker/requirements-gpu.txt" | \
         "${ROOT}/LICENSE" | \
         "${ROOT}/MODEL-LICENSE.md" | \
         "${ROOT}/venv" | \

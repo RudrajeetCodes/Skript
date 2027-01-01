@@ -326,6 +326,23 @@ class TextFormatterTests(unittest.TestCase):
                 "- Banana.\n- Apple.",
             )
 
+    def test_spoken_ordinals_after_long_intro_become_a_bullet_list(self):
+        source = (
+            "Ok, I have some task to do. First I will go to gym and then second, "
+            "buy some groceries, third, study all night."
+        )
+        expected = (
+            "Ok, I have some task to do:\n"
+            "- I will go to gym.\n"
+            "- Buy some groceries.\n"
+            "- Study all night."
+        )
+        with patch.object(text_formatter, "_load_model", side_effect=RuntimeError("missing")):
+            self.assertEqual(text_formatter.format_transcription(source), expected)
+        self.assertEqual(
+            text_formatter.format_transcription(source, FakeModel(source)), expected
+        )
+
     def test_spoken_list_cleans_conjunctions_and_first_of_all(self):
         source = "first of all banana, second apple, and third orange"
         with patch.object(text_formatter, "_load_model", side_effect=RuntimeError("missing")):
@@ -397,12 +414,44 @@ class TextFormatterTests(unittest.TestCase):
         text_formatter.format_transcription("hello", model)
         self.assertEqual(model.kwargs["temperature"], 0.0)
 
-    def test_number_word_to_digit_conversion_falls_back(self):
+    def test_number_word_to_digit_conversion_is_accepted(self):
+        cases = [
+            ("set a timer for five minutes", "Set a timer for 5 minutes."),
+            ("there are forty two people in the room", "There are 42 people in the room."),
+            (
+                "my phone number is nine eight seven six five four three two one zero",
+                "My phone number is 9876543210.",
+            ),
+            ("reschedule it to monday at three", "Reschedule it to Monday at 3."),
+        ]
+        for source, output in cases:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    text_formatter.format_transcription(source, FakeModel(output)), output
+                )
+
+    def test_changed_spoken_number_is_rejected(self):
+        source = "set a timer for five minutes"
+        self.assertEqual(
+            text_formatter.format_transcription(source, FakeModel("Set a timer for 6 minutes.")),
+            "Set a timer for five minutes.",
+        )
+
+    def test_conversational_prefix_check_allows_matching_source_start(self):
+        cases = [
+            ("i have no idea what you mean", "I have no idea what you mean."),
+            ("no wait there", "No wait, there."),
+        ]
+        for source, output in cases:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    text_formatter.format_transcription(source, FakeModel(output)), output
+                )
         self.assertEqual(
             text_formatter.format_transcription(
-                "set a timer for five minutes", FakeModel("Set a timer for 5 minutes.")
+                "can you send the file", FakeModel("No, I will not send the file.")
             ),
-            "Set a timer for five minutes.",
+            "Can you send the file.",
         )
 
     def test_conversational_answer_is_rejected(self):

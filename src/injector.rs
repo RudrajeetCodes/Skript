@@ -78,16 +78,21 @@ async fn resolve_ydotool_socket() -> InjectorResult<PathBuf> {
     Err("No responsive ydotool daemon found. Ensure ydotool.service is running.".into())
 }
 
-async fn set_clipboard(text: &str) -> InjectorResult<()> {
+struct ClipboardSnapshot {
+    mime: String,
+    bytes: Vec<u8>,
+}
+
+async fn set_clipboard_bytes(bytes: &[u8], mime: &str) -> InjectorResult<()> {
     let mut child = Command::new("wl-copy")
         .arg("--type")
-        .arg("text/plain;charset=utf-8")
+        .arg(mime)
         .stdin(Stdio::piped())
         .spawn()?;
 
     let mut stdin = child.stdin.take().ok_or("Could not open wl-copy stdin")?;
 
-    stdin.write_all(text.as_bytes()).await?;
+    stdin.write_all(bytes).await?;
     drop(stdin);
 
     let status = child.wait().await?;
@@ -99,6 +104,58 @@ async fn set_clipboard(text: &str) -> InjectorResult<()> {
     Ok(())
 }
 
+async fn set_clipboard(text: &str) -> InjectorResult<()> {
+    set_clipboard_bytes(text.as_bytes(), "text/plain;charset=utf-8").await
+}
+
+async fn read_clipboard() -> Option<ClipboardSnapshot> {
+    let types = Command::new("wl-paste")
+        .arg("--list-types")
+        .output()
+        .await
+        .ok()?;
+
+    if !types.status.success() {
+        return None;
+    }
+
+    let types_output = String::from_utf8_lossy(&types.stdout);
+    let available: Vec<&str> = types_output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+
+    let preferred = [
+        "text/plain;charset=utf-8",
+        "text/plain",
+        "UTF8_STRING",
+        "STRING",
+        "TEXT",
+    ];
+    let mime = preferred
+        .iter()
+        .find(|candidate| available.contains(candidate))
+        .copied()
+        .or_else(|| available.first().copied())?
+        .to_owned();
+
+    let data = Command::new("wl-paste")
+        .args(["--no-newline", "--type", &mime])
+        .output()
+        .await
+        .ok()?;
+
+    if !data.status.success() {
+        return None;
+    }
+
+    Some(ClipboardSnapshot {
+        mime,
+        bytes: data.stdout,
+    })
+}
+
 pub async fn inject_text(text: &str) -> InjectorResult<()> {
     if text.trim().is_empty() {
         return Ok(());
@@ -107,17 +164,9 @@ pub async fn inject_text(text: &str) -> InjectorResult<()> {
     // Find a usable ydotool socket.
     let socket = resolve_ydotool_socket().await?;
 
-    // Save the previous text clipboard.
-    let previous_clipboard = Command::new("wl-paste")
-        .arg("--no-newline")
-        .output()
-        .await?;
-
-    let previous_text = if previous_clipboard.status.success() {
-        Some(String::from_utf8_lossy(&previous_clipboard.stdout).into_owned())
-    } else {
-        None
-    };
+    // Snapshot the clipboard before replacing it. Preserve its real MIME type
+    // and raw bytes so non-text contents (images, files) are not corrupted.
+    let previous_clipboard = read_clipboard().await;
 
     // Copy transcription.
     set_clipboard(text).await?;
@@ -125,7 +174,7 @@ pub async fn inject_text(text: &str) -> InjectorResult<()> {
     // Paste into the focused application.
     let paste_result = Command::new("ydotool")
         .env("YDOTOOL_SOCKET", &socket)
-        .args(["key", "29:1", "47:1", "47:0", "29:0"])
+        .args(["key", "-d", "15", "29:1", "47:1", "47:0", "29:0"])
         .status()
         .await;
 
@@ -146,12 +195,12 @@ pub async fn inject_text(text: &str) -> InjectorResult<()> {
         }
     };
 
-    // Allow the target application to read the clipboard.
-    sleep(Duration::from_millis(350)).await;
+    // Allow the target application to read the clipboard before restoring it.
+    sleep(Duration::from_millis(600)).await;
 
-    // Restore previous text clipboard only after successful paste.
-    if let Some(previous_text) = previous_text {
-        if let Err(error) = set_clipboard(&previous_text).await {
+    // Restore the previous clipboard only after a successful paste.
+    if let Some(previous) = previous_clipboard {
+        if let Err(error) = set_clipboard_bytes(&previous.bytes, &previous.mime).await {
             eprintln!("[Skript] Clipboard restoration failed: {error}");
         }
     }

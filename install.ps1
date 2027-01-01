@@ -127,6 +127,7 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
 
 $ReleaseUrl = "https://github.com/$Repo/releases/latest/download/$ArchiveName"
 $ModelUrl = "https://github.com/$Repo/releases/latest/download/$ModelAsset"
+$ModelChecksumUrl = "https://github.com/$Repo/releases/latest/download/$ModelAsset.sha256"
 $ArchivePath = Join-Path $env:TEMP $ArchiveName
 
 Write-Host "Downloading $ArchiveName..."
@@ -148,16 +149,28 @@ if (-not $ModelValid) {
         Move-Item -Path $LegacyModelPath -Destination $ModelPath -Force
     } else {
         $ModelDownload = "$ModelPath.download"
+        $ModelChecksum = Join-Path $env:TEMP "$ModelAsset.sha256"
         Remove-Item $ModelDownload -Force -ErrorAction SilentlyContinue
+        Remove-Item $ModelChecksum -Force -ErrorAction SilentlyContinue
         Write-Host "Downloading $ModelAsset (510 MB)..."
         try {
+            Invoke-WebRequest -Uri $ModelChecksumUrl -OutFile $ModelChecksum
+            $ExpectedModelHash = ((Get-Content -Path $ModelChecksum -TotalCount 1) -split "\s+")[0].ToLowerInvariant()
+            if ($ExpectedModelHash -notmatch "^[0-9a-f]{64}$") {
+                throw "Formatter model checksum file is invalid."
+            }
             Invoke-WebRequest -Uri $ModelUrl -OutFile $ModelDownload
             if ((Get-Item $ModelDownload).Length -ne $ModelSize) {
                 throw "Downloaded formatter model has unexpected size $((Get-Item $ModelDownload).Length); expected $ModelSize."
             }
+            $ActualModelHash = (Get-FileHash -Path $ModelDownload -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($ActualModelHash -ne $ExpectedModelHash) {
+                throw "Downloaded formatter model checksum verification failed."
+            }
             Move-Item -Path $ModelDownload -Destination $ModelPath -Force
         } finally {
             Remove-Item $ModelDownload -Force -ErrorAction SilentlyContinue
+            Remove-Item $ModelChecksum -Force -ErrorAction SilentlyContinue
         }
     }
 }
@@ -204,7 +217,7 @@ $UninstallScript = Join-Path $InstallDir "uninstall.ps1"
 $UninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Skript"
 New-Item -Force -Path $UninstallKey | Out-Null
 Set-ItemProperty -Path $UninstallKey -Name "DisplayName" -Value "Skript"
-Set-ItemProperty -Path $UninstallKey -Name "DisplayVersion" -Value "1.3.0"
+Set-ItemProperty -Path $UninstallKey -Name "DisplayVersion" -Value "1.4.0"
 Set-ItemProperty -Path $UninstallKey -Name "Publisher" -Value "RudrajeetCodes"
 Set-ItemProperty -Path $UninstallKey -Name "InstallLocation" -Value $InstallDir
 Set-ItemProperty -Path $UninstallKey -Name "DisplayIcon" -Value $(if (Test-Path $IconPath) { $IconPath } else { $ExePath })
