@@ -234,7 +234,7 @@ $UninstallScript = Join-Path $InstallDir "uninstall.ps1"
 $UninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Skript"
 New-Item -Force -Path $UninstallKey | Out-Null
 Set-ItemProperty -Path $UninstallKey -Name "DisplayName" -Value "Skript"
-Set-ItemProperty -Path $UninstallKey -Name "DisplayVersion" -Value "1.4.0"
+Set-ItemProperty -Path $UninstallKey -Name "DisplayVersion" -Value "1.4.1"
 Set-ItemProperty -Path $UninstallKey -Name "Publisher" -Value "RudrajeetCodes"
 Set-ItemProperty -Path $UninstallKey -Name "InstallLocation" -Value $InstallDir
 Set-ItemProperty -Path $UninstallKey -Name "DisplayIcon" -Value $(if (Test-Path $IconPath) { $IconPath } else { $ExePath })

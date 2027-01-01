@@ -64,7 +64,7 @@ jobs:
             dist/skript-format-model.gguf
             dist/skript-format-model.gguf.sha256
           )
-          notes="Linux x86_64 release (${tag}). Includes the Vesper Quill 0.8B (Qwen3.5-0.8B base) Q4_K_M local text-formatting model, improved English spoken-number and spoken-list formatting, and more reliable clipboard-preserving text injection. Speech recognition uses the offline MSpider3/whisper-hindi2hinglish-swift-ct2 CTranslate2 INT8 model. See README.md and MODEL-LICENSE.md for details and model attribution/licensing."
+          notes="Linux x86_64 release (${tag}). Includes the Vesper Quill 0.8B (Qwen3.5-0.8B base) Q4_K_M local text-formatting model, improved English spoken-number and spoken-list formatting, and more reliable clipboard-preserving text injection. Windows reduces idle CPU and memory by stopping the idle Settings waveform repaint, trimming overlay updates, and unloading/stopping the Python worker sooner. Speech recognition uses the offline MSpider3/whisper-hindi2hinglish-swift-ct2 CTranslate2 INT8 model. See README.md and MODEL-LICENSE.md for details and model attribution/licensing."
           if gh release view "${tag}" >/dev/null 2>&1; then
             upload=()
             for asset in "${assets[@]}"; do
@@ -154,4 +154,4 @@ jobs:
             dist/skript-windows-x86_64.zip \
             dist/skript-windows-x86_64.zip.sha256 \
             --clobber
-          gh release edit "${tag}" --title "Skript ${tag}" --notes "Linux x86_64 and Windows x86_64 release (v${version}). Includes the Vesper Quill 0.8B (Qwen3.5-0.8B base) Q4_K_M local text-formatting model, improved English spoken-number and spoken-list formatting, and more reliable clipboard-preserving text injection. Speech recognition uses the offline MSpider3/whisper-hindi2hinglish-swift-ct2 CTranslate2 INT8 model. The Windows archive is skript-windows-x86_64.zip. See README.md and MODEL-LICENSE.md for details and model attribution/licensing."
+          gh release edit "${tag}" --title "Skript ${tag}" --notes "Linux x86_64 and Windows x86_64 release (v${version}). Includes the Vesper Quill 0.8B (Qwen3.5-0.8B base) Q4_K_M local text-formatting model, improved English spoken-number and spoken-list formatting, and more reliable clipboard-preserving text injection. Windows reduces idle CPU and memory by stopping the idle Settings waveform repaint, trimming overlay updates, and unloading/stopping the Python worker sooner. Speech recognition uses the offline MSpider3/whisper-hindi2hinglish-swift-ct2 CTranslate2 INT8 model. The Windows archive is skript-windows-x86_64.zip. See README.md and MODEL-LICENSE.md for details and model attribution/licensing."
