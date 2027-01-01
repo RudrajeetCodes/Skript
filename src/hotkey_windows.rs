@@ -233,7 +233,7 @@ pub enum UiEvent {
 }
 
 const MAX_RECORDING_DURATION: Duration = Duration::from_secs(60);
-const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn worker_idle_timeout() -> Duration {
     env::var("SKRIPT_WORKER_IDLE_SECONDS")

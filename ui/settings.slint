@@ -206,8 +206,9 @@ export component SettingsWindow inherits Window {
     in-out property <float> waveform-phase: 0;
     waveform-timer := Timer {
         interval: 50ms;
-        // Only animate while the window is visible and a waveform is shown.
-        running: root.visible && (root.selected-page == 0 || root.capturing-keybind);
+        // Keep the decorative waveform static while idle so the window is not
+        // repainted continuously. Animate only during key capture or recording.
+        running: root.visible && (root.capturing-keybind || root.status-kind == "recording");
         triggered => {
             root.waveform-phase = root.waveform-phase + 0.22;
             if (root.waveform-phase > 6.28) { root.waveform-phase = 0; }

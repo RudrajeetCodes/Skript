@@ -122,15 +122,19 @@ fn update_overlay_animation(overlay: &Overlay, anim: &mut OverlayAnimation) {
     } else {
         anim.started.elapsed().as_secs_f32() * 1000.0
     };
-    anim.level += (anim.target_level - anim.level) * 0.35;
-    if anim.phase == 0 {
+    if anim.phase == 3 {
+        anim.level += (anim.target_level - anim.level) * 0.35;
+    } else if anim.phase == 0 {
         anim.level = 0.0;
     }
-    let clock = anim.clock_started.elapsed().as_secs_f32();
-    overlay.set_t(clock);
     overlay.set_phase(anim.phase);
     overlay.set_elapsed(elapsed);
-    overlay.set_level(anim.level.clamp(0.0, 1.0));
+    if anim.phase == 3 || anim.phase == 4 {
+        overlay.set_t(anim.clock_started.elapsed().as_secs_f32());
+    }
+    if anim.phase == 3 {
+        overlay.set_level(anim.level.clamp(0.0, 1.0));
+    }
     overlay.set_success(anim.success);
 }
 

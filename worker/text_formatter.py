@@ -1159,8 +1159,16 @@ def is_model_loaded() -> bool:
 def unload_model() -> bool:
     global _model
     with _model_lock:
-        loaded = _model is not None
+        model_to_close = _model
+        loaded = model_to_close is not None
         _model = None
+    if model_to_close is not None:
+        close = getattr(model_to_close, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
     return loaded
 
 

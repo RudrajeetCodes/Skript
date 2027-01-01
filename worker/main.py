@@ -76,7 +76,12 @@ ASR_DEVICE = "cuda" if GPU_REQUESTED else "cpu"
 model = None
 last_activity = time.monotonic()
 active_requests = 0
-IDLE_UNLOAD_SECONDS = int(os.environ.get("SKRIPT_WORKER_IDLE_UNLOAD_SECONDS", "120"))
+IDLE_UNLOAD_SECONDS = int(
+    os.environ.get(
+        "SKRIPT_WORKER_IDLE_UNLOAD_SECONDS",
+        "30" if os.name == "nt" else "120",
+    )
+)
 
 
 def _release_free_memory():
@@ -84,11 +89,29 @@ def _release_free_memory():
     if os.name == "nt":
         try:
             kernel32 = ctypes.windll.kernel32
-            psapi = ctypes.windll.psapi
             kernel32.GetCurrentProcess.restype = ctypes.c_void_p
-            psapi.EmptyWorkingSet.argtypes = [ctypes.c_void_p]
-            psapi.EmptyWorkingSet.restype = ctypes.c_int
-            psapi.EmptyWorkingSet(kernel32.GetCurrentProcess())
+            handle = kernel32.GetCurrentProcess()
+            try:
+                kernel32.SetProcessWorkingSetSize.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_size_t,
+                    ctypes.c_size_t,
+                ]
+                kernel32.SetProcessWorkingSetSize.restype = ctypes.c_int
+                kernel32.SetProcessWorkingSetSize(
+                    handle,
+                    ctypes.c_size_t(-1).value,
+                    ctypes.c_size_t(-1).value,
+                )
+            except Exception:
+                pass
+            try:
+                psapi = ctypes.windll.psapi
+                psapi.EmptyWorkingSet.argtypes = [ctypes.c_void_p]
+                psapi.EmptyWorkingSet.restype = ctypes.c_int
+                psapi.EmptyWorkingSet(handle)
+            except Exception:
+                pass
         except Exception:
             pass
     else:
@@ -472,7 +495,7 @@ def main():
 
         def monitor_idle():
             global model
-            while not shutdown_started.wait(15):
+            while not shutdown_started.wait(5):
                 if active_requests > 0:
                     continue
                 if time.monotonic() - last_activity < IDLE_UNLOAD_SECONDS:
@@ -484,6 +507,7 @@ def main():
                 if unload_formatter_model():
                     unloaded = True
                 if unloaded:
+                    gc.collect()
                     _release_free_memory()
                     print("[ASR] Unloaded idle models to free memory.", flush=True)
 
