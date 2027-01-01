@@ -2,7 +2,7 @@
 
 **Your voice. Your machine. Your words.**
 
-Skript is a lightweight, privacy-first, offline voice-to-text utility for Linux. Speak naturally and get text inserted directly into your active application.
+Skript is a lightweight, privacy-first, offline voice-to-text utility for Linux and Windows. Speak naturally and get text inserted directly into your active application.
 
 ## Features
 
@@ -18,18 +18,25 @@ Skript is a lightweight, privacy-first, offline voice-to-text utility for Linux.
 
 ## Requirements
 
+- x86_64 architecture
+- Working microphone
+
+Linux:
+
 - Fedora Linux
 - GNOME Shell 50
 - Wayland
-- x86_64 architecture
-- Working microphone
 - Optional: NVIDIA GPU with CUDA 12 cuBLAS and cuDNN 9 libraries for GPU speech recognition (CPU works without them)
 
-Windows is not supported in v1.2.0; it remains a future roadmap item.
+Windows:
+
+- Windows 10 or Windows 11 (x86_64)
+- PowerShell
+- Python 3 (installed automatically by the installer if missing)
 
 ## Installation
 
-### Quick Install
+### Linux Quick Install
 
 Open a terminal and run:
 
@@ -37,7 +44,7 @@ Open a terminal and run:
 curl -fL -o install.sh https://raw.githubusercontent.com/RudrajeetCodes/Skript/main/install.sh && chmod +x install.sh && ./install.sh
 ```
 
-The installer automatically:
+The Linux installer automatically:
 
 - Downloads the latest Skript Linux release archive and verifies its SHA256 checksum.
 - Installs required system dependencies (`ydotool`, `wl-clipboard`, Python).
@@ -46,16 +53,50 @@ The installer automatically:
 - Downloads and verifies the 510 MB Vesper Quill GGUF text-formatting model.
 - Configures the GNOME extension, ydotool system service and desktop integration.
 
+### Windows Quick Install
+
+Open PowerShell and run:
+
+```powershell
+irm https://raw.githubusercontent.com/RudrajeetCodes/Skript/main/install.ps1 | iex
+```
+
+Or download and run the script manually:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\install.ps1
+```
+
+The Windows installer automatically:
+
+- Installs Python 3.12 using winget or the python.org installer if Python 3 is missing.
+- Downloads the latest Skript Windows release archive (`skript-windows-x86_64.zip`).
+- Sets up a local Python environment with pinned dependencies in `%LOCALAPPDATA%\Skript\venv`.
+- Downloads the 510 MB Vesper Quill GGUF text-formatting model and verifies both its size and SHA256 checksum.
+- Installs the Microsoft Visual C++ Runtime if its DLLs are missing.
+- Creates Desktop and Start Menu shortcuts and registers an uninstall entry.
+
+### Windows Launch
+
+Open Skript from the Start Menu, the Desktop shortcut, or run:
+
+```powershell
+& "$env:LOCALAPPDATA\Skript\skript.exe"
+```
+
 The speech recognition model is included in the release archive (about 73 MB for
-`model.bin` and roughly 78 MB including its tokenizer and configuration files)
-and is installed to `~/.local/share/skript/models/hinglish/ct2/int8/`.
+`model.bin` and roughly 78 MB including its tokenizer and configuration files).
+On Linux it is installed to `~/.local/share/skript/models/hinglish/ct2/int8/`;
+on Windows it is installed to `%LOCALAPPDATA%\Skript\models\hinglish\ct2\int8\`.
 
 The formatter adds about 510 MB of model storage and is installed to
-`~/.local/share/skript/models/formatter/`. The larger initial download is
-verified with its published SHA256 file. The model is kept locally for offline
-inference. You can turn formatting off in Settings → General.
+`~/.local/share/skript/models/formatter/` on Linux or
+`%LOCALAPPDATA%\Skript\models\formatter\` on Windows. The larger initial
+download is verified with its published SHA256 file. The model is kept locally
+for offline inference. You can turn formatting off in Settings → General.
 
-### Launch
+### Linux Launch
 
 ```bash
 skript
@@ -72,7 +113,7 @@ If your shell reports `skript: command not found`, run `~/.local/bin/skript` or 
 
 When online, Skript checks GitHub for a newer release at startup and periodically afterward. If one is available, Settings offers to open the installer in a terminal; choosing Skip version suppresses that version until a newer one is published. Quit and reopen Skript after updating. The check is skipped silently when GitHub cannot be reached.
 
-### Optional GPU acceleration
+### Optional GPU acceleration (Linux)
 
 Speech recognition uses the CPU by default. To use an NVIDIA GPU, install the
 optional CUDA 12 libraries into Skript's Python environment, restart Skript, and
@@ -134,6 +175,8 @@ emails, URLs, and file paths are left untouched.
 
 ## Uninstallation
 
+### Linux
+
 Use the `uninstall.sh` script from the project repository:
 
 ```bash
@@ -142,6 +185,19 @@ Use the `uninstall.sh` script from the project repository:
 
 The uninstaller restores files recorded in the installation manifest, removes
 Skript-managed assets, and leaves unrelated user data and configuration intact.
+
+### Windows
+
+Uninstall Skript from **Windows Settings → Apps → Installed apps → Skript**,
+or run the uninstaller installed with the app:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Skript\uninstall.ps1"
+```
+
+The Windows uninstaller stops Skript, removes the Desktop and Start Menu
+shortcuts, removes the uninstall registry entry, and deletes the installation
+directory.
 
 ## License
 
@@ -166,8 +222,10 @@ locally; the upstream license text is installed at
 
 ## Troubleshooting
 
-- If `skript` is not found after installation, start a new terminal or run `~/.local/bin/skript`.
-- If the GNOME overlay is unavailable, run `gnome-extensions enable skript-overlay@local`, then log out and back in if GNOME requests it.
-- If text is not inserted, confirm `ydotool.service` is active and `wl-clipboard` is installed.
+- Linux: if `skript` is not found after installation, start a new terminal or run `~/.local/bin/skript`.
+- Linux: if the GNOME overlay is unavailable, run `gnome-extensions enable skript-overlay@local`, then log out and back in if GNOME requests it.
+- Linux: if text is not inserted, confirm `ydotool.service` is active and `wl-clipboard` is installed.
+- Windows: if Python or the Visual C++ Runtime could not be installed automatically, install Python 3.12 from https://www.python.org/downloads/ or the runtime from https://aka.ms/vs/17/release/vc_redist.x64.exe and rerun `install.ps1`.
+- Windows: if text is not inserted, make sure Skript is running (check the system tray) and try again with the cursor focused in a text field.
 - If the selected microphone was disconnected, Skript logs the issue and falls back to the system default input. Choose an available device in Settings.
 - If **Use GPU** is enabled but the GPU status stays inactive, install the optional GPU libraries with the command under “Optional GPU acceleration” and restart Skript. CPU fallback remains available.
